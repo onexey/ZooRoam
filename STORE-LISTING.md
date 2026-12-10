@@ -20,7 +20,7 @@ Use the text below for the Developer Dashboard. Review it against the current ex
 > ZooRoam reads product and cart information to perform comparisons, requests matching products from enabled shops, and saves country preferences and a temporary price cache locally. See the privacy policy for details.
 
 **Store icon:** `icons/icon128.png`  
-**Screenshot:** Capture at least one actual extension screenshot at 1280×800 or 640×400 pixels. Do not include personal or account information.
+**Screenshots:** Upload one or more images from `screenshots/`. They are 1280×800 pixels.
 
 **Homepage URL:**
 
@@ -70,6 +70,6 @@ Reviewer test instructions, if useful:
 
 1. Review the privacy policy and dashboard answers, and publish the policy at the URL above.
 2. Address Google's [prominent disclosure and consent requirements](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq). ZooRoam currently starts reading product or cart data automatically and does not provide an in-extension consent step; the text in this document does not implement one.
-3. Test the unpacked extension in Chrome on real product and cart pages, including country settings, and capture a compliant screenshot.
+3. Test the unpacked extension in Chrome on real product and cart pages, including country settings. Confirm the screenshots still match the extension.
 4. Register and set up the developer account, including the one-time registration fee, verified contact email, and 2-step verification. Upload the initial ZIP and complete the dashboard's listing, privacy, and distribution tabs. Google reviews the submission.
 5. To automate later releases, configure the GitHub secrets and Chrome Web Store API as described in the [README](README.md#chrome-web-store-setup). The API cannot create the first item.
