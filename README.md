@@ -32,7 +32,9 @@ Pushes to `main` (except documentation-only changes or commits containing `[skip
 
 Google requires a one-time manual setup; its API cannot create the first item.
 
-1. Register a [Chrome Web Store developer account](https://developer.chrome.com/docs/webstore/register), enable 2-step verification, and create the initial item in the [Developer Dashboard](https://chrome.google.com/webstore/devconsole/). Build the initial ZIP with `scripts/package.sh "$(node -p 'require("./manifest.json").version')"`. Complete the store listing and privacy details, including a screenshot and any required privacy policy.
+Before submission, follow [STORE-LISTING.md](STORE-LISTING.md) for copy-ready dashboard text, the privacy policy, and remaining review steps. The current extension does not implement a disclosure and consent step.
+
+1. Register a [Chrome Web Store developer account](https://developer.chrome.com/docs/webstore/register), enable 2-step verification, and create the initial item in the [Developer Dashboard](https://chrome.google.com/webstore/devconsole/). Build the initial ZIP with `scripts/package.sh "$(node -p 'require("./manifest.json").version')"`. Complete the store listing and privacy details, including a screenshot and the published [privacy policy](PRIVACY.md).
 2. Enable the Chrome Web Store API and create OAuth credentials and a refresh token for the item owner, following [Google's setup guide](https://developer.chrome.com/docs/webstore/using-api). Use the `https://www.googleapis.com/auth/chromewebstore` scope. An external OAuth app left in Testing issues refresh tokens that expire after seven days; configure production access for unattended releases.
 3. Add these GitHub Actions repository secrets: `CWS_PUBLISHER_ID`, `CWS_EXTENSION_ID`, `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, and `CWS_REFRESH_TOKEN`. The publisher ID is in the dashboard's Publisher settings; the extension ID is on the item's Package tab.
 4. Push the repository to GitHub with `main` as its default branch and enable Actions. Future eligible pushes release automatically. Google reviews submissions and may require action for rejected items or changed visibility settings.
