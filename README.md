@@ -1,0 +1,42 @@
+# ZooRoam
+
+A Chrome extension that automatically compares the active product variant across zooplus shops, matching EAN and pack count. It supports the international shop and [all country shops](https://www.zooplus.com/info/about/our-shops), including zoohit and both Swiss languages.
+
+## Install
+
+1. Open `chrome://extensions`, enable **Developer mode**, and select **Load unpacked**.
+2. Select this directory.
+3. Open a product page. The collapsed pill shows the lowest price found so far; select **Expand** for the full comparison.
+
+Use **Settings** in the comparison panel (or the extension's options page) to select countries. All shops are enabled by default; disabled shops are not included in comparisons.
+
+On the cart page, ZooRoam compares item subtotals for the complete basket and links to matching products. It does not transfer the basket. Delivery costs are unknown; check delivery, quantities and final prices at checkout. Only standard basket items are supported.
+
+Prices are the lowest available listed item prices in each shop's currency. Euro estimates use [ECB reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html); actual conversion costs, shipping and conditional discounts are not included. Availability, delivery destinations and prices can change. Comparisons contact enabled shops as needed. The extension relies on zooplus's undocumented suggestion API and product-page data, which may change.
+
+Prices are shared between product and basket comparisons for up to 10 minutes, or until all zooplus tabs are closed. Displayed prices do not update automatically; Refresh reuses any unexpired prices.
+
+## Project layout
+
+The root manifest loads extension code from `src/` and artwork from `icons/`. The scalable logo and wordmark are `icons/logo.svg` and `icons/wordmark.svg`. Tests are in `tests/`, and release scripts are in `scripts/`.
+
+## Versioning
+
+Versions use `YYYY.M.D.REVISION`, based on the UTC release date. The revision starts at `0` and increments for each release that day, or starts after the source manifest's revision when they share the same date.
+
+Pushes to `main` (except documentation-only changes or commits containing `[skip release]`) and manual runs create a GitHub release and submit its ZIP to the Chrome Web Store for automatic publication after Google's review. If an earlier submission is still being reviewed, a scheduled run checks every two hours and submits the latest release when possible. Failed submissions are also retried on that schedule; check GitHub Actions and the Developer Dashboard for errors or rejections. Intermediate releases may be skipped while review is pending. GitHub may delay scheduled runs or disable them in inactive repositories.
+
+`scripts/package.sh` builds the ZIP locally and sets its manifest version without changing the source manifest.
+
+## Chrome Web Store setup
+
+Google requires a one-time manual setup; its API cannot create the first item.
+
+1. Register a [Chrome Web Store developer account](https://developer.chrome.com/docs/webstore/register), enable 2-step verification, and create the initial item in the [Developer Dashboard](https://chrome.google.com/webstore/devconsole/). Build the initial ZIP with `scripts/package.sh "$(node -p 'require("./manifest.json").version')"`. Complete the store listing and privacy details, including a screenshot and any required privacy policy.
+2. Enable the Chrome Web Store API and create OAuth credentials and a refresh token for the item owner, following [Google's setup guide](https://developer.chrome.com/docs/webstore/using-api). Use the `https://www.googleapis.com/auth/chromewebstore` scope. An external OAuth app left in Testing issues refresh tokens that expire after seven days; configure production access for unattended releases.
+3. Add these GitHub Actions repository secrets: `CWS_PUBLISHER_ID`, `CWS_EXTENSION_ID`, `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, and `CWS_REFRESH_TOKEN`. The publisher ID is in the dashboard's Publisher settings; the extension ID is on the item's Package tab.
+4. Push the repository to GitHub with `main` as its default branch and enable Actions. Future eligible pushes release automatically. Google reviews submissions and may require action for rejected items or changed visibility settings.
+
+## Test
+
+Run `node --test` with Node.js. The tests use fixtures and do not require network access.

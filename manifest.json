@@ -1,0 +1,112 @@
+{
+  "manifest_version": 3,
+  "name": "ZooRoam",
+  "version": "2026.12.10.0",
+  "description": "Compare matching product prices across zooplus shops.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://www.ecb.europa.eu/*",
+    "https://www.zooplus.com/*",
+    "https://www.zooplus.at/*",
+    "https://www.zooplus.be/*",
+    "https://www.zooplus.bg/*",
+    "https://www.zooplus.hr/*",
+    "https://www.zoohit.cz/*",
+    "https://www.zooplus.dk/*",
+    "https://www.zooplus.fi/*",
+    "https://www.zooplus.fr/*",
+    "https://www.zooplus.de/*",
+    "https://www.zooplus.gr/*",
+    "https://www.zooplus.hu/*",
+    "https://www.zooplus.ie/*",
+    "https://www.zooplus.it/*",
+    "https://www.zooplus.nl/*",
+    "https://www.zooplus.no/*",
+    "https://www.zooplus.pl/*",
+    "https://www.zooplus.pt/*",
+    "https://www.zooplus.ro/*",
+    "https://www.zoohit.sk/*",
+    "https://www.zoohit.si/*",
+    "https://www.zooplus.es/*",
+    "https://www.zooplus.se/*",
+    "https://www.zooplus.ch/*",
+    "https://www.zooplus.co.uk/*"
+  ],
+  "background": {
+    "service_worker": "src/background/background.js"
+  },
+  "options_ui": {
+    "page": "src/options/options.html",
+    "open_in_tab": true
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.zooplus.com/shop/*",
+        "https://www.zooplus.at/shop/*",
+        "https://www.zooplus.be/shop/*",
+        "https://www.zooplus.bg/shop/*",
+        "https://www.zooplus.hr/shop/*",
+        "https://www.zoohit.cz/shop/*",
+        "https://www.zooplus.dk/shop/*",
+        "https://www.zooplus.fi/shop/*",
+        "https://www.zooplus.fr/shop/*",
+        "https://www.zooplus.de/shop/*",
+        "https://www.zooplus.gr/shop/*",
+        "https://www.zooplus.hu/shop/*",
+        "https://www.zooplus.ie/shop/*",
+        "https://www.zooplus.it/shop/*",
+        "https://www.zooplus.nl/shop/*",
+        "https://www.zooplus.no/shop/*",
+        "https://www.zooplus.pl/shop/*",
+        "https://www.zooplus.pt/shop/*",
+        "https://www.zooplus.ro/shop/*",
+        "https://www.zoohit.sk/shop/*",
+        "https://www.zoohit.si/shop/*",
+        "https://www.zooplus.es/shop/*",
+        "https://www.zooplus.se/shop/*",
+        "https://www.zooplus.ch/shop/*",
+        "https://www.zooplus.ch/fr/shop/*",
+        "https://www.zooplus.co.uk/shop/*"
+      ],
+      "js": ["src/lib/shops.js", "src/lib/parser.js", "src/content/content.js"]
+    },
+    {
+      "matches": [
+        "https://www.zooplus.com/checkout/cart*",
+        "https://www.zooplus.at/checkout/cart*",
+        "https://www.zooplus.be/checkout/cart*",
+        "https://www.zooplus.bg/checkout/cart*",
+        "https://www.zooplus.hr/checkout/cart*",
+        "https://www.zoohit.cz/checkout/cart*",
+        "https://www.zooplus.dk/checkout/cart*",
+        "https://www.zooplus.fi/checkout/cart*",
+        "https://www.zooplus.fr/checkout/cart*",
+        "https://www.zooplus.de/checkout/cart*",
+        "https://www.zooplus.gr/checkout/cart*",
+        "https://www.zooplus.hu/checkout/cart*",
+        "https://www.zooplus.ie/checkout/cart*",
+        "https://www.zooplus.it/checkout/cart*",
+        "https://www.zooplus.nl/checkout/cart*",
+        "https://www.zooplus.no/checkout/cart*",
+        "https://www.zooplus.pl/checkout/cart*",
+        "https://www.zooplus.pt/checkout/cart*",
+        "https://www.zooplus.ro/checkout/cart*",
+        "https://www.zoohit.sk/checkout/cart*",
+        "https://www.zoohit.si/checkout/cart*",
+        "https://www.zooplus.es/checkout/cart*",
+        "https://www.zooplus.se/checkout/cart*",
+        "https://www.zooplus.ch/checkout/cart*",
+        "https://www.zooplus.ch/fr/checkout/cart*",
+        "https://www.zooplus.co.uk/checkout/cart*"
+      ],
+      "js": ["src/lib/shops.js", "src/lib/parser.js", "src/content/content.js"]
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ZooRoam settings</title>
+  <link rel="stylesheet" href="options.css">
+  <script src="../lib/shops.js" defer></script>
+  <script src="options.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>ZooRoam settings</h1>
+    <p>Choose the shops to include in price comparisons.</p>
+    <form id="settings">
+      <fieldset id="countries" disabled>
+        <legend>Countries and shops</legend>
+      </fieldset>
+      <div class="actions">
+        <button id="save" type="submit" disabled>Save settings</button>
+        <span id="status" role="status">Loading settings...</span>
+      </div>
+    </form>
+  </main>
+</body>
+</html>

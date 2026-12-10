@@ -1,0 +1,274 @@
+importScripts("../lib/shops.js", "../lib/parser.js");
+
+const cachePrefix = "zooroam-cache:";
+const cacheLifetime = 10 * 60 * 1000;
+const shopPatterns = [...new Set(ZooRoamShops.shops.map((shop) => `https://www.${shop.domain}/*`))];
+const inFlight = new Map();
+let cacheEpoch = 0;
+let cacheLock = Promise.resolve();
+let lastPrune = 0;
+
+function withCacheLock(action) {
+  const task = cacheLock.then(action);
+  cacheLock = task.catch((error) => console.error("ZooRoam cache failed:", error));
+  return task;
+}
+
+async function cached(key, load, shouldCache) {
+  key = cachePrefix + key;
+  if (inFlight.has(key)) return inFlight.get(key);
+  const epoch = cacheEpoch;
+  const task = (async () => {
+    let entry;
+    try {
+      entry = await withCacheLock(async () => {
+        const values = await chrome.storage.session.get(key);
+        const found = values[key];
+        if (found && found.expiresAt > Date.now()) return found;
+        if (found) await chrome.storage.session.remove(key);
+      });
+    } catch (error) {
+      console.error("ZooRoam cache read failed:", error);
+    }
+    if (entry && epoch === cacheEpoch) return entry.value;
+    const result = await load();
+    if (shouldCache(result)) {
+      try {
+        await withCacheLock(async () => {
+          if (epoch === cacheEpoch) {
+            const now = Date.now();
+            if (now - lastPrune >= 60_000) {
+              const values = await chrome.storage.session.get(null);
+              const expired = Object.keys(values).filter((name) =>
+                name.startsWith(cachePrefix) && values[name]?.expiresAt <= now
+              );
+              if (expired.length) await chrome.storage.session.remove(expired);
+              lastPrune = now;
+            }
+            await chrome.storage.session.set({ [key]: { expiresAt: Date.now() + cacheLifetime, value: result } });
+          }
+        });
+      } catch (error) {
+        console.error("ZooRoam cache write failed:", error);
+      }
+    }
+    return result;
+  })();
+  inFlight.set(key, task);
+  try {
+    return await task;
+  } finally {
+    if (inFlight.get(key) === task) inFlight.delete(key);
+  }
+}
+
+chrome.tabs.onRemoved.addListener(() => {
+  withCacheLock(async () => {
+    const tabs = await chrome.tabs.query({ url: shopPatterns });
+    if (tabs.length) return;
+    cacheEpoch++;
+    inFlight.clear();
+    const values = await chrome.storage.session.get(null);
+    const keys = Object.keys(values).filter((key) => key.startsWith(cachePrefix));
+    if (keys.length) await chrome.storage.session.remove(keys);
+  }).catch((error) => console.error("ZooRoam cache cleanup failed:", error));
+});
+
+async function fetchOk(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
+  if (!response.ok) throw new Error(`Shop request failed (${response.status})`);
+  return response;
+}
+
+async function fetchVariant(shop, ean, pack) {
+  const origin = `https://www.${shop.domain}`;
+  const search = new URL(`/hopps-suggest/api/v1/sites/${shop.siteId}/${shop.locale}/suggestions`, origin);
+  search.searchParams.set("q", ean);
+  const suggestions = await (await fetchOk(search)).json();
+  if (!Array.isArray(suggestions.products)) throw new Error("Invalid suggestion response");
+
+  let best;
+  let found = false;
+  let currency;
+  for (const { path, shopIdentifier } of suggestions.products) {
+    if (typeof path !== "string" || !path.startsWith("/") || /[?#\\]/.test(path) ||
+        !/^\d+$/.test(String(shopIdentifier))) {
+      throw new Error("Invalid product in suggestion response");
+    }
+    const productUrl = new URL(path, origin);
+    if (ZooRoamShops.shopForUrl(productUrl)?.key !== shop.key) {
+      throw new Error("Invalid product path");
+    }
+    const response = await fetchOk(productUrl);
+    const finalUrl = new URL(response.url);
+    if (ZooRoamShops.shopForUrl(finalUrl)?.key !== shop.key) {
+      throw new Error("Invalid product redirect");
+    }
+    const variants = ZooRoamParser.parseVariants(ZooRoamParser.scriptsFromHtml(await response.text()));
+    const match = ZooRoamParser.findVariant(variants, (variant) =>
+      variant.ean === ean && ZooRoamParser.packCount(variant.description) === pack
+    );
+    if (!match) continue;
+
+    found = true;
+    if (!Array.isArray(match.offers)) throw new Error("Missing offer data");
+    finalUrl.search = "";
+    finalUrl.hash = "";
+    finalUrl.searchParams.set("activeVariant", `${shopIdentifier}.${match.variantId}`);
+    for (const offer of match.offers) {
+      if (typeof offer.available !== "boolean") throw new Error("Missing offer availability");
+      if (!offer.available) continue;
+      const price = offer.price?.currentPrice;
+      const offerCurrency = offer.price?.currency;
+      if (!Number.isFinite(price?.value) || price.value < 0 ||
+          typeof price.label !== "string" || !price.label ||
+          typeof offerCurrency !== "string" || !/^[A-Z]{3}$/.test(offerCurrency)) {
+        throw new Error("Missing offer price");
+      }
+      if (currency && currency !== offerCurrency) throw new Error("Mixed currencies in shop offers");
+      currency = offerCurrency;
+      if (!best || price.value < best.value) {
+        best = { status: "available", value: price.value, label: price.label, currency, url: finalUrl.href };
+      }
+    }
+  }
+  if (best) return best;
+  return { status: found ? "out_of_stock" : "not_found" };
+}
+
+function lookupVariant(shop, ean, pack) {
+  return cached(`price:${shop.key}:${ean}:${pack}`, () => fetchVariant(shop, ean, pack),
+    (result) => result.status === "available");
+}
+
+function lookupCartItem(shop, sku) {
+  return cached(`variant:${shop.key}:${sku}`, () => fetchCartItem(shop, sku),
+    (result) => result.status === "ok");
+}
+
+async function fetchCartItem(shop, sku) {
+  const match = sku.match(/^(\d+)\.(\d+)$/);
+  if (!match || !Number.isSafeInteger(Number(match[2]))) throw new Error("Invalid cart item SKU");
+  const url = new URL(`${shop.prefix || ""}/shop/p/${match[1]}`, `https://www.${shop.domain}`);
+  const response = await fetchOk(url);
+  if (ZooRoamShops.shopForUrl(new URL(response.url))?.key !== shop.key) throw new Error("Invalid product redirect");
+  const variants = ZooRoamParser.parseVariants(ZooRoamParser.scriptsFromHtml(await response.text()));
+  const variant = ZooRoamParser.findVariant(variants, (item) => item.variantId === Number(match[2]));
+  if (!variant) throw new Error("Cart item variant could not be found");
+  return { status: "ok", ean: variant.ean, pack: ZooRoamParser.packCount(variant.description) };
+}
+
+async function lookupBasket(shop, items) {
+  let total = 0;
+  let currency;
+  const links = [];
+  for (const item of items) {
+    const result = await lookupVariant(shop, item.ean, item.pack);
+    if (result.status !== "available") return { status: result.status };
+    if (currency && currency !== result.currency) throw new Error("Mixed currencies in basket");
+    currency = result.currency;
+    total += result.value * item.quantity;
+    if (!Number.isFinite(total) || total > Number.MAX_SAFE_INTEGER / 100) throw new Error("Invalid basket total");
+    links.push(result.url);
+  }
+  const value = Math.round(total * 100) / 100;
+  const label = new Intl.NumberFormat(shop.locale, { style: "currency", currency }).format(value);
+  return { status: "available", value, currency, label, url: links[0], links };
+}
+
+let rateCache;
+async function getRates() {
+  if (rateCache && Date.now() - rateCache.fetchedAt < 12 * 60 * 60 * 1000) return rateCache.result;
+  const xml = await (await fetchOk("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml")).text();
+  const date = xml.match(/<Cube\s+time=['"](\d{4}-\d{2}-\d{2})['"]/);
+  const rates = { EUR: 1 };
+  for (const match of xml.matchAll(/<Cube\s+currency=['"]([A-Z]{3})['"]\s+rate=['"]([\d.]+)['"]\s*\/>/g)) {
+    const rate = Number(match[2]);
+    if (!Number.isFinite(rate) || rate <= 0) throw new Error("Invalid exchange rate");
+    rates[match[1]] = rate;
+  }
+  if (!date || Object.keys(rates).length < 2) throw new Error("Invalid exchange rate response");
+  const result = { status: "ok", date: date[1], rates };
+  rateCache = { fetchedAt: Date.now(), result };
+  return result;
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!["lookupVariant", "lookupCartItem", "lookupBasket", "rememberVariant", "getRates", "openSettings"].includes(message?.type)) return;
+  let senderUrl;
+  try {
+    senderUrl = new URL(sender.url);
+  } catch {
+    sendResponse({ status: "error", message: "Invalid request origin" });
+    return;
+  }
+  const source = ZooRoamShops.shopForUrl(senderUrl) || ZooRoamShops.shopForCartUrl(senderUrl);
+  if (!source) {
+    sendResponse({ status: "error", message: "Invalid request origin" });
+    return;
+  }
+  if (message.type === "openSettings") {
+    chrome.runtime.openOptionsPage().then(() => sendResponse({ status: "ok" })).catch((error) => {
+      console.error("ZooRoam settings failed:", error);
+      sendResponse({ status: "error", message: "Could not open settings" });
+    });
+    return true;
+  }
+  if (message.type === "getRates") {
+    getRates().then(sendResponse).catch((error) => {
+      console.error("ZooRoam exchange rates failed:", error);
+      sendResponse({ status: "error", message: "Exchange rates unavailable" });
+    });
+    return true;
+  }
+  if (message.type === "rememberVariant") {
+    const productId = senderUrl.pathname.replace(/\/+$/, "").split("/").pop();
+    const selectedSku = senderUrl.searchParams.get("activeVariant");
+    if (!ZooRoamShops.shopForUrl(senderUrl) || typeof message.sku !== "string" ||
+        !/^\d{1,15}\.\d{1,8}$/.test(message.sku) ||
+        message.sku.split(".")[0] !== productId || (selectedSku && selectedSku !== message.sku) ||
+        typeof message.ean !== "string" || !/^\d{8,14}$/.test(message.ean) ||
+        !Number.isSafeInteger(message.pack) || message.pack < 1) {
+      sendResponse({ status: "error", message: "Invalid product variant" });
+      return;
+    }
+    cached(`variant:${source.key}:${message.sku}`,
+      async () => ({ status: "ok", ean: message.ean, pack: message.pack }), () => true)
+      .then(() => sendResponse({ status: "ok" }))
+      .catch((error) => {
+        console.error("ZooRoam variant cache failed:", error);
+        sendResponse({ status: "error", message: "Could not cache product variant" });
+      });
+    return true;
+  }
+  if (message.type === "lookupCartItem") {
+    if (!ZooRoamShops.shopForCartUrl(senderUrl) || typeof message.sku !== "string" ||
+        !/^\d{1,15}\.\d{1,8}$/.test(message.sku)) {
+      sendResponse({ status: "error", message: "Invalid cart item request" });
+      return;
+    }
+    lookupCartItem(source, message.sku).then(sendResponse).catch((error) => {
+      console.error("ZooRoam cart item lookup failed:", error);
+      sendResponse({ status: "error", message: "Could not read cart item" });
+    });
+    return true;
+  }
+  const target = ZooRoamShops.shops.find((shop) => shop.key === message.target);
+  const validItem = (item) => typeof item?.ean === "string" && /^\d{8,14}$/.test(item.ean) &&
+    Number.isSafeInteger(item.pack) && item.pack > 0;
+  const basket = message.type === "lookupBasket";
+  if (!target || (basket ?
+    !ZooRoamShops.shopForCartUrl(senderUrl) || !Array.isArray(message.items) || !message.items.length ||
+      !message.items.every((item) => validItem(item) && Number.isSafeInteger(item.quantity) && item.quantity > 0) :
+    !validItem(message))) {
+    sendResponse({ status: "error", message: "Invalid variant request" });
+    return;
+  }
+  (basket ? lookupBasket(target, message.items) : lookupVariant(target, message.ean, message.pack))
+    .then(sendResponse)
+    .catch((error) => {
+      console.error("ZooRoam lookup failed:", error);
+      sendResponse({ status: "error", message: "Could not look up this product. Please try again." });
+    });
+  return true;
+});
