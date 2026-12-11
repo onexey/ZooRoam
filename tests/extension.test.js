@@ -129,6 +129,21 @@ test("resolves the documented examples with their actual prices", async () => {
   }
 });
 
+test("uses the click-to-apply ABD price but ignores subscription discounts", async () => {
+  const discounted = offer(11.99);
+  discounted.price.discounts = [
+    { type: "ABD", discountedPriceRaw: 11.39, discountedPriceLabel: "11,39 €" },
+    { type: "AUTOSHIPMENT", discountedPriceRaw: 10.19, discountedPriceLabel: "10,19 €" }
+  ];
+  const subscriptionOnly = offer(8.49);
+  subscriptionOnly.price.discounts = [{ type: "AUTOSHIPMENT", discountedPriceRaw: 7.22, discountedPriceLabel: "7,22 €" }];
+  for (const [entry, value, label] of [[discounted, 11.39, "11,39 €"], [subscriptionOnly, 8.49, "8.49 EUR"]]) {
+    const result = await worker({ variants: [{ ...english[1], offers: [entry] }] }).send(message("de"));
+    assert.equal(result.value, value);
+    assert.equal(result.label, label);
+  }
+});
+
 test("selects the lowest available item offer across matching products", async () => {
   const service = worker({
     suggestions: { products: [

@@ -118,7 +118,12 @@ async function fetchVariant(shop, ean, pack) {
     for (const offer of match.offers) {
       if (typeof offer.available !== "boolean") throw new Error("Missing offer availability");
       if (!offer.available) continue;
-      const price = offer.price?.currentPrice;
+      // ABD is zooplus's click-to-apply discount, available to every shopper.
+      const abd = Array.isArray(offer.price?.discounts) ?
+        offer.price.discounts.find((discount) => discount?.type === "ABD") : undefined;
+      const price = Number.isFinite(abd?.discountedPriceRaw) && abd.discountedPriceRaw >= 0 &&
+        typeof abd.discountedPriceLabel === "string" && abd.discountedPriceLabel ?
+        { value: abd.discountedPriceRaw, label: abd.discountedPriceLabel } : offer.price?.currentPrice;
       const offerCurrency = offer.price?.currency;
       if (!Number.isFinite(price?.value) || price.value < 0 ||
           typeof price.label !== "string" || !price.label ||

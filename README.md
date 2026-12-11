@@ -12,7 +12,7 @@ Use **Settings** in the comparison panel (or the extension's options page) to se
 
 On the cart page, ZooRoam compares item subtotals for the complete basket and links to matching products. It does not transfer the basket. Delivery costs are unknown; check delivery, quantities and final prices at checkout. Only standard basket items are supported.
 
-Prices are the lowest available listed item prices in each shop's currency. Euro estimates use [ECB reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html); actual conversion costs, shipping and conditional discounts are not included. Availability, delivery destinations and prices can change. Comparisons contact enabled shops as needed. The extension relies on zooplus's undocumented suggestion API and product-page data, which may change.
+Prices are the lowest available listed item prices in each shop's currency, including zooplus's click-to-apply discounts. Euro estimates use [ECB reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html); actual conversion costs, shipping and conditional discounts are not included. Availability, delivery destinations and prices can change. Comparisons contact enabled shops as needed. The extension relies on zooplus's undocumented suggestion API and product-page data, which may change.
 
 Prices are shared between product and basket comparisons for up to 10 minutes, or until all zooplus tabs are closed. Displayed prices do not update automatically; Refresh reuses any unexpired prices.
 
