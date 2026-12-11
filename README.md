@@ -47,7 +47,7 @@ Run `node --test` with Node.js. The tests use fixtures and do not require networ
 
 All changes, including documentation and configuration, must go through a pull request to `main`. See [AGENTS.md](AGENTS.md) for AI-agent instructions.
 
-Dependabot checks daily and opens a single PR that bumps all dependencies (currently GitHub Actions) to their latest versions, including major updates.
+Dependabot checks weekly and opens a single PR that bumps all dependencies (currently GitHub Actions) to their latest versions, including major updates.
 
 The `CI` workflow runs the test suite, including packaging validation, on every PR to `main` and merge-queue entry, without path filters.
 
