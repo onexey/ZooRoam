@@ -163,6 +163,16 @@ test("selects the lowest available item offer across matching products", async (
   assert.equal(result.url, "https://www.zooplus.bg/shop/single/777?activeVariant=777.9");
 });
 
+test("compares duplicate variants with the same EAN and pack on one product page", async () => {
+  const service = worker({ variants: [
+    { variantId: 10, ean: "3182550725514", description: "12kg", offers: [offer(58)] },
+    { variantId: 14, ean: "3182550725514", description: "12kg", offers: [offer(54)] }
+  ] });
+  const result = await service.send(message("fr"));
+  assert.equal(result.value, 54);
+  assert.equal(result.url, `https://www.zooplus.fr${path}?activeVariant=197316.14`);
+});
+
 test("supports Swiss French source and destination paths", async () => {
   const service = worker({
     suggestions: { products: [{ path: "/fr/shop/p/55", shopIdentifier: 55 }] },
