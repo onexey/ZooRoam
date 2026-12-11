@@ -14,28 +14,34 @@ function withCacheLock(action) {
   return task;
 }
 
-async function cached(key, load, shouldCache) {
+async function cached(key, load, shouldCache, refresh = false) {
   key = cachePrefix + key;
-  if (inFlight.has(key)) return inFlight.get(key);
+  if (!refresh && inFlight.has(key)) return inFlight.get(key);
   const epoch = cacheEpoch;
   const task = (async () => {
-    let entry;
-    try {
-      entry = await withCacheLock(async () => {
-        const values = await chrome.storage.session.get(key);
-        const found = values[key];
-        if (found && found.expiresAt > Date.now()) return found;
-        if (found) await chrome.storage.session.remove(key);
-      });
-    } catch (error) {
-      console.error("ZooRoam cache read failed:", error);
+    if (!refresh) {
+      try {
+        const entry = await withCacheLock(async () => {
+          const values = await chrome.storage.session.get(key);
+          const found = values[key];
+          if (found && found.expiresAt > Date.now()) return found;
+          if (found) await chrome.storage.session.remove(key);
+        });
+        if (entry && epoch === cacheEpoch) return entry.value;
+      } catch (error) {
+        console.error("ZooRoam cache read failed:", error);
+      }
     }
-    if (entry && epoch === cacheEpoch) return entry.value;
     const result = await load();
-    if (shouldCache(result)) {
+    const cacheable = shouldCache(result);
+    if (cacheable || refresh) {
       try {
         await withCacheLock(async () => {
-          if (epoch === cacheEpoch) {
+          if (epoch === cacheEpoch && inFlight.get(key) === task) {
+            if (!cacheable) {
+              await chrome.storage.session.remove(key);
+              return;
+            }
             const now = Date.now();
             if (now - lastPrune >= 60_000) {
               const values = await chrome.storage.session.get(null);
@@ -74,17 +80,19 @@ chrome.tabs.onRemoved.addListener(() => {
   }).catch((error) => console.error("ZooRoam cache cleanup failed:", error));
 });
 
-async function fetchOk(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
+async function fetchOk(url, refresh) {
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(15000), cache: refresh ? "reload" : "default"
+  });
   if (!response.ok) throw new Error(`Shop request failed (${response.status})`);
   return response;
 }
 
-async function fetchVariant(shop, ean, pack) {
+async function fetchVariant(shop, ean, pack, refresh) {
   const origin = `https://www.${shop.domain}`;
   const search = new URL(`/hopps-suggest/api/v1/sites/${shop.siteId}/${shop.locale}/suggestions`, origin);
   search.searchParams.set("q", ean);
-  const suggestions = await (await fetchOk(search)).json();
+  const suggestions = await (await fetchOk(search, refresh)).json();
   if (!Array.isArray(suggestions.products)) throw new Error("Invalid suggestion response");
 
   let best;
@@ -99,7 +107,7 @@ async function fetchVariant(shop, ean, pack) {
     if (ZooRoamShops.shopForUrl(productUrl)?.key !== shop.key) {
       throw new Error("Invalid product path");
     }
-    const response = await fetchOk(productUrl);
+    const response = await fetchOk(productUrl, refresh);
     const finalUrl = new URL(response.url);
     if (ZooRoamShops.shopForUrl(finalUrl)?.key !== shop.key) {
       throw new Error("Invalid product redirect");
@@ -140,21 +148,21 @@ async function fetchVariant(shop, ean, pack) {
   return { status: found ? "out_of_stock" : "not_found" };
 }
 
-function lookupVariant(shop, ean, pack) {
-  return cached(`price:${shop.key}:${ean}:${pack}`, () => fetchVariant(shop, ean, pack),
-    (result) => result.status === "available");
+function lookupVariant(shop, ean, pack, refresh) {
+  return cached(`price:${shop.key}:${ean}:${pack}`, () => fetchVariant(shop, ean, pack, refresh),
+    (result) => result.status === "available", refresh);
 }
 
-function lookupCartItem(shop, sku) {
-  return cached(`variant:${shop.key}:${sku}`, () => fetchCartItem(shop, sku),
-    (result) => result.status === "ok");
+function lookupCartItem(shop, sku, refresh) {
+  return cached(`variant:${shop.key}:${sku}`, () => fetchCartItem(shop, sku, refresh),
+    (result) => result.status === "ok", refresh);
 }
 
-async function fetchCartItem(shop, sku) {
+async function fetchCartItem(shop, sku, refresh) {
   const match = sku.match(/^(\d+)\.(\d+)$/);
   if (!match || !Number.isSafeInteger(Number(match[2]))) throw new Error("Invalid cart item SKU");
   const url = new URL(`${shop.prefix || ""}/shop/p/${match[1]}`, `https://www.${shop.domain}`);
-  const response = await fetchOk(url);
+  const response = await fetchOk(url, refresh);
   if (ZooRoamShops.shopForUrl(new URL(response.url))?.key !== shop.key) throw new Error("Invalid product redirect");
   const variants = ZooRoamParser.parseVariants(ZooRoamParser.scriptsFromHtml(await response.text()));
   const variant = ZooRoamParser.findVariant(variants, (item) => item.variantId === Number(match[2]));
@@ -162,13 +170,16 @@ async function fetchCartItem(shop, sku) {
   return { status: "ok", ean: variant.ean, pack: ZooRoamParser.packCount(variant.description) };
 }
 
-async function lookupBasket(shop, items) {
+async function lookupBasket(shop, items, refresh) {
   let total = 0;
   let currency;
   const links = [];
+  const prices = new Map();
   for (const item of items) {
-    const result = await lookupVariant(shop, item.ean, item.pack);
+    const key = `${item.ean}:${item.pack}`;
+    const result = prices.get(key) ?? await lookupVariant(shop, item.ean, item.pack, refresh);
     if (result.status !== "available") return { status: result.status };
+    prices.set(key, result);
     if (currency && currency !== result.currency) throw new Error("Mixed currencies in basket");
     currency = result.currency;
     total += result.value * item.quantity;
@@ -181,9 +192,25 @@ async function lookupBasket(shop, items) {
 }
 
 let rateCache;
-async function getRates() {
-  if (rateCache && Date.now() - rateCache.fetchedAt < 12 * 60 * 60 * 1000) return rateCache.result;
-  const xml = await (await fetchOk("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml")).text();
+let ratesInFlight;
+async function getRates(refresh) {
+  if (!refresh) {
+    if (ratesInFlight) return ratesInFlight;
+    if (rateCache && Date.now() - rateCache.fetchedAt < 12 * 60 * 60 * 1000) return rateCache.result;
+  }
+  const task = fetchRates(refresh);
+  ratesInFlight = task;
+  try {
+    const result = await task;
+    if (ratesInFlight === task) rateCache = { fetchedAt: Date.now(), result };
+    return result;
+  } finally {
+    if (ratesInFlight === task) ratesInFlight = undefined;
+  }
+}
+
+async function fetchRates(refresh) {
+  const xml = await (await fetchOk("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml", refresh)).text();
   const date = xml.match(/<Cube\s+time=['"](\d{4}-\d{2}-\d{2})['"]/);
   const rates = { EUR: 1 };
   for (const match of xml.matchAll(/<Cube\s+currency=['"]([A-Z]{3})['"]\s+rate=['"]([\d.]+)['"]\s*\/>/g)) {
@@ -192,9 +219,7 @@ async function getRates() {
     rates[match[1]] = rate;
   }
   if (!date || Object.keys(rates).length < 2) throw new Error("Invalid exchange rate response");
-  const result = { status: "ok", date: date[1], rates };
-  rateCache = { fetchedAt: Date.now(), result };
-  return result;
+  return { status: "ok", date: date[1], rates };
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -218,8 +243,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     });
     return true;
   }
+  const refresh = message.refresh === true;
   if (message.type === "getRates") {
-    getRates().then(sendResponse).catch((error) => {
+    getRates(refresh).then(sendResponse).catch((error) => {
       console.error("ZooRoam exchange rates failed:", error);
       sendResponse({ status: "error", message: "Exchange rates unavailable" });
     });
@@ -251,7 +277,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ status: "error", message: "Invalid cart item request" });
       return;
     }
-    lookupCartItem(source, message.sku).then(sendResponse).catch((error) => {
+    lookupCartItem(source, message.sku, refresh).then(sendResponse).catch((error) => {
       console.error("ZooRoam cart item lookup failed:", error);
       sendResponse({ status: "error", message: "Could not read cart item" });
     });
@@ -268,7 +294,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ status: "error", message: "Invalid variant request" });
     return;
   }
-  (basket ? lookupBasket(target, message.items) : lookupVariant(target, message.ean, message.pack))
+  (basket ? lookupBasket(target, message.items, refresh) : lookupVariant(target, message.ean, message.pack, refresh))
     .then(sendResponse)
     .catch((error) => {
       console.error("ZooRoam lookup failed:", error);

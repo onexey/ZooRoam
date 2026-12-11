@@ -115,6 +115,7 @@
   let disabled;
   let settingsVersion = 0;
   let cartReadId = 0;
+  let refreshReadId;
   const euro = new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" });
 
   function showPillMessage(message) {
@@ -230,7 +231,7 @@
       const request = cartMode ?
         { type: "lookupBasket", target: job.item.shop.key, items: job.items } :
         { type: "lookupVariant", target: job.item.shop.key, ean: job.ean, pack: job.pack };
-      chrome.runtime.sendMessage(request).then((result) => {
+      chrome.runtime.sendMessage({ ...request, refresh: job.refresh }).then((result) => {
         if (job.generation !== generation) return;
         if (result?.status === "available") {
           const links = cartMode ? result.links : [result.url];
@@ -252,7 +253,7 @@
     }
   }
 
-  function compare(variant) {
+  function compare(variant, refresh) {
     const current = ++generation;
     queue = [];
     rates = undefined;
@@ -266,7 +267,7 @@
       return;
     }
     render();
-    chrome.runtime.sendMessage({ type: "getRates" }).then((response) => {
+    chrome.runtime.sendMessage({ type: "getRates", refresh }).then((response) => {
       if (current !== generation) return;
       if (response?.status !== "ok") throw new Error("Exchange rates unavailable");
       rates = response;
@@ -278,8 +279,8 @@
       render();
     });
     queue = results.map((item) => cartMode ?
-      { item, items: variant, generation: current } :
-      { item, ean: variant.ean, pack: ZooRoamParser.packCount(variant.description), generation: current }
+      { item, items: variant, generation: current, refresh } :
+      { item, ean: variant.ean, pack: ZooRoamParser.packCount(variant.description), generation: current, refresh }
     );
     pump();
   }
@@ -294,7 +295,7 @@
     foot.textContent = "Check that the basket contains standard items, then try Refresh.";
   }
 
-  async function updateCart(force = false) {
+  async function updateCart(force, refresh) {
     const source = ZooRoamShops.shopForCartUrl(new URL(location.href));
     if (!source) {
       if (host.isConnected) host.remove();
@@ -317,7 +318,9 @@
       foot.textContent = "Choose countries in Settings.";
       return;
     }
+    if (!force && refreshReadId === cartReadId) return;
     const readId = ++cartReadId;
+    if (refresh) refreshReadId = readId;
     let articles;
     try {
       const response = await fetch("/semiprotected/api/checkout/state-api/v2/get", {
@@ -336,6 +339,8 @@
         cartError(error);
       }
       return;
+    } finally {
+      if (refreshReadId === readId) refreshReadId = undefined;
     }
     if (readId !== cartReadId || !disabled) return;
     const key = JSON.stringify(articles);
@@ -362,20 +367,20 @@
             !Number.isSafeInteger(article.quantity) || article.quantity < 1) {
           throw new Error("Unsupported basket item");
         }
-        const result = await chrome.runtime.sendMessage({ type: "lookupCartItem", sku: article.sku });
+        const result = await chrome.runtime.sendMessage({ type: "lookupCartItem", sku: article.sku, refresh });
         if (current !== generation) return;
         if (result?.status !== "ok") throw new Error("Could not resolve basket item");
         items.push({ ean: result.ean, pack: result.pack, quantity: article.quantity });
       }
-      if (current === generation) compare(items);
+      if (current === generation) compare(items, refresh);
     } catch (error) {
       if (current === generation) cartError(error);
     }
   }
 
-  function update(force = false) {
+  function update({ refresh = false, force = refresh } = {}) {
     if (cartMode) {
-      updateCart(force);
+      updateCart(force, refresh);
       return;
     }
     const element = document.getElementById("productDataLayer");
@@ -409,7 +414,7 @@
       }).then((response) => {
         if (response?.status !== "ok") throw new Error("Could not cache product variant");
       }).catch((error) => console.error("ZooRoam:", error));
-      compare(variant);
+      compare(variant, refresh);
     } catch (error) {
       generation++;
       queue = [];
@@ -434,12 +439,12 @@
     foot.textContent = "Try Refresh or open Settings.";
   }
 
-  function loadSettings() {
-    const version = settingsVersion;
+  function loadSettings(refresh = false) {
+    const version = ++settingsVersion;
     chrome.storage.local.get("disabledDomains").then((values) => {
       if (version !== settingsVersion) return;
       disabled = ZooRoamShops.disabledDomains(values.disabledDomains);
-      update(true);
+      update({ force: true, refresh });
     }).catch((error) => {
       if (version === settingsVersion) settingsError(error);
     });
@@ -450,12 +455,12 @@
     settingsVersion++;
     try {
       disabled = ZooRoamShops.disabledDomains(changes.disabledDomains.newValue);
-      update(true);
+      update({ force: true });
     } catch (error) {
       settingsError(error);
     }
   });
-  refresh.addEventListener("click", () => disabled ? update(true) : loadSettings());
+  refresh.addEventListener("click", () => disabled ? update({ refresh: true }) : loadSettings(true));
   settings.addEventListener("click", () => {
     chrome.runtime.sendMessage({ type: "openSettings" }).then((response) => {
       if (response?.status !== "ok") throw new Error("Could not open settings");
