@@ -20,6 +20,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 'lts/*'
+          check-latest: true
 
       - name: Run tests (including packaging validation)
         run: node --test
