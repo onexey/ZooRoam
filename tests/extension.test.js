@@ -30,6 +30,7 @@ function scriptsFor(variants) {
 
 function worker(options = {}) {
   const calls = [];
+  const cacheModes = [];
   let listener;
   let onRemoved;
   const cache = options.cache ?? {};
@@ -44,8 +45,9 @@ function worker(options = {}) {
       }
     },
     console: { error() {} },
-    fetch: async (url) => {
+    fetch: async (url, { cache }) => {
       calls.push(String(url));
+      cacheModes.push(cache);
       if (options.waitForFetch) await options.waitForFetch(url);
       if (options.fetchError) throw new Error("offline");
       if (String(url).includes("ecb.europa.eu")) {
@@ -79,7 +81,7 @@ function worker(options = {}) {
   vm.runInNewContext(fs.readFileSync(nodePath.join(root, manifest.background.service_worker), "utf8"), context);
   const send = (request, sender = "https://www.zooplus.com/shop/example/207893") =>
     new Promise((resolve) => listener(request, { url: sender }, resolve));
-  return { calls, send, closeTab: () => onRemoved(), cache, tabs, clock };
+  return { calls, cacheModes, send, closeTab: () => onRemoved(), cache, tabs, clock };
 }
 
 test("manifest permissions and content scripts cover every configured shop", () => {
@@ -300,6 +302,67 @@ test("expires cached prices after ten minutes without extending their lifetime",
   assert.equal(service.calls.length, 4);
 });
 
+test("refresh bypasses both caches, replaces prices, and removes prices no longer available", async () => {
+  const options = {};
+  const service = worker(options);
+  const request = message("de");
+  assert.equal((await service.send(request)).value, 58);
+  options.variants = [{ ...english[1], offers: [offer(63)] }];
+  assert.equal((await service.send({ ...request, refresh: true })).value, 63);
+  assert.deepEqual(service.cacheModes, ["default", "default", "reload", "reload"]);
+  assert.equal((await service.send(request)).value, 63);
+  assert.equal(service.calls.length, 4);
+
+  options.suggestions = { products: [] };
+  assert.equal((await service.send({ ...request, refresh: true })).status, "not_found");
+  assert.equal((await service.send(request)).status, "not_found");
+  assert.equal(service.calls.length, 6);
+});
+
+test("a refresh does not wait for an older lookup or let it overwrite the refreshed cache", async () => {
+  let release;
+  const options = { waitForFetch: (url) => {
+    if (!release && !String(url).includes("/suggestions?")) return new Promise((resolve) => { release = resolve; });
+  } };
+  const service = worker(options);
+  const request = message("de");
+  const pending = service.send(request);
+  await new Promise(setImmediate);
+  options.variants = [{ ...english[1], offers: [offer(63)] }];
+  assert.equal((await service.send({ ...request, refresh: true })).value, 63);
+  options.variants = english;
+  release();
+  assert.equal((await pending).value, 58);
+  assert.equal((await service.send(request)).value, 63);
+  assert.equal(service.calls.length, 4);
+});
+
+test("refresh updates basket item mappings, basket prices, and exchange rates", async () => {
+  const options = {};
+  const service = worker(options);
+  const sender = "https://www.zooplus.com/checkout/cart";
+  const item = { type: "lookupCartItem", sku: "207893.11" };
+  const basket = { type: "lookupBasket", target: "de", items: [
+    { ean: english[1].ean, pack: 1, quantity: 2 }
+  ] };
+  const rates = { type: "getRates" };
+  assert.equal((await service.send(item, sender)).ean, english[1].ean);
+  assert.equal((await service.send(basket, sender)).value, 116);
+  assert.equal((await service.send(rates, sender)).rates.CZK, 25);
+
+  options.pages = { "/shop/p/207893": [{ ...english[1], ean: english[0].ean }] };
+  options.variants = [{ ...english[1], offers: [offer(63)] }];
+  options.xml = "<Cube time='2026-12-10'><Cube currency='CZK' rate='24.0'/></Cube>";
+  assert.equal((await service.send({ ...item, refresh: true }, sender)).ean, english[0].ean);
+  assert.equal((await service.send({ ...basket, refresh: true }, sender)).value, 126);
+  assert.equal((await service.send({ ...rates, refresh: true }, sender)).rates.CZK, 24);
+  assert.deepEqual(service.cacheModes.slice(4), ["reload", "reload", "reload", "reload"]);
+  assert.equal((await service.send(item, sender)).ean, english[0].ean);
+  assert.equal((await service.send(basket, sender)).value, 126);
+  assert.equal((await service.send(rates, sender)).rates.CZK, 24);
+  assert.equal(service.calls.length, 8);
+});
+
 test("reuses basket item prices on a later product comparison", async () => {
   const service = worker();
   const basket = await service.send({ type: "lookupBasket", target: "de", items: [
@@ -401,7 +464,10 @@ function contentHarness(sendMessage, initialSettings = {}, options = {}) {
     console: { error() {} }, setInterval(fn) { tick = fn; },
     MutationObserver: class { observe() {} },
     setTimeout, clearTimeout,
-    fetch: async () => ({ ok: true, json: async () => ({ cart: { articles: options.articles } }) }),
+    fetch: async () => {
+      await options.waitForCart;
+      return { ok: true, json: async () => ({ cart: { articles: options.articles } }) };
+    },
     chrome: {
       runtime: { sendMessage: (request) => {
         if (request.type === "rememberVariant") {
@@ -451,6 +517,22 @@ test("automatically loads, ranks converted prices, and updates when the variant 
   assert.ok(lookups.slice(shops.shops.length).every((request) => request.pack === 2));
   ui.tick();
   assert.equal(sent.length, shops.shops.length * 2 + 2);
+});
+
+test("the product Refresh button requests fresh prices and rates without a variant change", async () => {
+  const sent = [];
+  const ui = contentHarness(async (request) => {
+    sent.push(request);
+    return request.type === "getRates" ?
+      { status: "ok", date: "2026-12-09", rates: { EUR: 1 } } : { status: "not_found" };
+  }, { disabledDomains: shops.shops.filter((shop) => shop.key !== "de").map((shop) => shop.domain) });
+  await new Promise(setImmediate);
+  assert.ok(sent.every((request) => !request.refresh));
+  sent.length = 0;
+  ui.elements.find((element) => element.textContent === "Refresh").click();
+  await new Promise(setImmediate);
+  assert.deepEqual(sent.map((request) => request.type), ["getRates", "lookupVariant"]);
+  assert.ok(sent.every((request) => request.refresh === true));
 });
 
 test("ignores stale lookups and limits concurrent requests during variant changes", async () => {
@@ -579,6 +661,7 @@ test("opens settings from a shop page and reports failures", async () => {
 test("compares enabled shops on cart pages and updates basket quantities", async () => {
   const sent = [];
   const articles = [{ shopId: "207893.11", quantity: 2, type: "Standard" }];
+  const options = { cart: true, articles };
   const ui = contentHarness(async (request) => {
     sent.push(request);
     if (request.type === "getRates") return { status: "ok", date: "2026-12-09", rates: { EUR: 1 } };
@@ -588,7 +671,7 @@ test("compares enabled shops on cart pages and updates basket quantities", async
         url: "https://www.zooplus.de/shop/p/197316", links: ["https://www.zooplus.de/shop/p/197316"] };
     }
     return { status: "not_found" };
-  }, { disabledDomains: ["zooplus.ch"] }, { cart: true, articles });
+  }, { disabledDomains: ["zooplus.ch"] }, options);
   for (let i = 0; i < 10; i++) await new Promise(setImmediate);
   let lookups = sent.filter((request) => request.type === "lookupBasket");
   assert.equal(lookups.length, shops.shops.length - 2);
@@ -603,6 +686,17 @@ test("compares enabled shops on cart pages and updates basket quantities", async
   lookups = sent.filter((request) => request.type === "lookupBasket");
   assert.equal(lookups.length, (shops.shops.length - 2) * 2);
   assert.ok(lookups.slice(shops.shops.length - 2).every((request) => request.items[0].quantity === 3));
+  assert.ok(sent.every((request) => !request.refresh));
+  sent.length = 0;
+  let finishCartRead;
+  options.waitForCart = new Promise((resolve) => { finishCartRead = resolve; });
+  ui.elements.find((element) => element.textContent === "Refresh").click();
+  ui.tick();
+  finishCartRead();
+  for (let i = 0; i < 10; i++) await new Promise(setImmediate);
+  assert.deepEqual([...new Set(sent.map((request) => request.type))], ["lookupCartItem", "getRates", "lookupBasket"]);
+  assert.equal(sent.filter((request) => request.type === "lookupBasket").length, shops.shops.length - 2);
+  assert.ok(sent.every((request) => request.refresh === true));
 });
 
 test("empty or unsupported cart items do not produce a misleading comparison", async () => {
