@@ -59,21 +59,25 @@
     return Array.from(html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi), (match) => match[1]);
   }
 
-  function findVariant(variants, predicate) {
-    const matches = variants.filter((variant) =>
+  function findVariants(variants, predicate) {
+    return variants.filter((variant) =>
       Number.isSafeInteger(variant.variantId) &&
       typeof variant.description === "string" &&
       typeof variant.ean === "string" &&
       /^\d{8,14}$/.test(variant.ean) &&
       predicate(variant)
     );
+  }
+
+  function findVariant(variants, predicate) {
+    const matches = findVariants(variants, predicate);
     if (!matches.length) return null;
     const keys = new Set(matches.map((variant) => `${variant.variantId}:${variant.ean}:${packCount(variant.description)}`));
     if (keys.size > 1) throw new Error("Ambiguous product variant");
     return matches[0];
   }
 
-  const parser = { packCount, parseVariants, scriptsFromHtml, findVariant };
+  const parser = { packCount, parseVariants, scriptsFromHtml, findVariant, findVariants };
   globalThis.ZooRoamParser = parser;
   if (typeof module !== "undefined") module.exports = parser;
 })();

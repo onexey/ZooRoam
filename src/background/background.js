@@ -105,35 +105,34 @@ async function fetchVariant(shop, ean, pack) {
       throw new Error("Invalid product redirect");
     }
     const variants = ZooRoamParser.parseVariants(ZooRoamParser.scriptsFromHtml(await response.text()));
-    const match = ZooRoamParser.findVariant(variants, (variant) =>
+    const matches = ZooRoamParser.findVariants(variants, (variant) =>
       variant.ean === ean && ZooRoamParser.packCount(variant.description) === pack
     );
-    if (!match) continue;
-
-    found = true;
-    if (!Array.isArray(match.offers)) throw new Error("Missing offer data");
-    finalUrl.search = "";
-    finalUrl.hash = "";
-    finalUrl.searchParams.set("activeVariant", `${shopIdentifier}.${match.variantId}`);
-    for (const offer of match.offers) {
-      if (typeof offer.available !== "boolean") throw new Error("Missing offer availability");
-      if (!offer.available) continue;
-      // ABD is zooplus's click-to-apply discount, available to every shopper.
-      const abd = Array.isArray(offer.price?.discounts) ?
-        offer.price.discounts.find((discount) => discount?.type === "ABD") : undefined;
-      const price = Number.isFinite(abd?.discountedPriceRaw) && abd.discountedPriceRaw >= 0 &&
-        typeof abd.discountedPriceLabel === "string" && abd.discountedPriceLabel ?
-        { value: abd.discountedPriceRaw, label: abd.discountedPriceLabel } : offer.price?.currentPrice;
-      const offerCurrency = offer.price?.currency;
-      if (!Number.isFinite(price?.value) || price.value < 0 ||
-          typeof price.label !== "string" || !price.label ||
-          typeof offerCurrency !== "string" || !/^[A-Z]{3}$/.test(offerCurrency)) {
-        throw new Error("Missing offer price");
-      }
-      if (currency && currency !== offerCurrency) throw new Error("Mixed currencies in shop offers");
-      currency = offerCurrency;
-      if (!best || price.value < best.value) {
-        best = { status: "available", value: price.value, label: price.label, currency, url: finalUrl.href };
+    for (const match of matches) {
+      found = true;
+      if (!Array.isArray(match.offers)) throw new Error("Missing offer data");
+      const variantUrl = new URL(finalUrl.origin + finalUrl.pathname);
+      variantUrl.searchParams.set("activeVariant", `${shopIdentifier}.${match.variantId}`);
+      for (const offer of match.offers) {
+        if (typeof offer.available !== "boolean") throw new Error("Missing offer availability");
+        if (!offer.available) continue;
+        // ABD is zooplus's click-to-apply discount, available to every shopper.
+        const abd = Array.isArray(offer.price?.discounts) ?
+          offer.price.discounts.find((discount) => discount?.type === "ABD") : undefined;
+        const price = Number.isFinite(abd?.discountedPriceRaw) && abd.discountedPriceRaw >= 0 &&
+          typeof abd.discountedPriceLabel === "string" && abd.discountedPriceLabel ?
+          { value: abd.discountedPriceRaw, label: abd.discountedPriceLabel } : offer.price?.currentPrice;
+        const offerCurrency = offer.price?.currency;
+        if (!Number.isFinite(price?.value) || price.value < 0 ||
+            typeof price.label !== "string" || !price.label ||
+            typeof offerCurrency !== "string" || !/^[A-Z]{3}$/.test(offerCurrency)) {
+          throw new Error("Missing offer price");
+        }
+        if (currency && currency !== offerCurrency) throw new Error("Mixed currencies in shop offers");
+        currency = offerCurrency;
+        if (!best || price.value < best.value) {
+          best = { status: "available", value: price.value, label: price.label, currency, url: variantUrl.href };
+        }
       }
     }
   }
