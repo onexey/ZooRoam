@@ -47,6 +47,8 @@ Run `node --test` with Node.js. The tests use fixtures and do not require networ
 
 All changes, including documentation and configuration, must go through a pull request to `main`. See [AGENTS.md](AGENTS.md) for AI-agent instructions.
 
+Dependabot checks daily and opens a single PR that bumps all dependencies (currently GitHub Actions) to their latest versions, including major updates.
+
 The `CI` workflow runs the test suite, including packaging validation, on every PR to `main` and merge-queue entry, without path filters.
 
 To enforce this, create an active branch ruleset for `main` in **Settings > Rules > Rulesets**: enable **Require a pull request before merging** and **Require status checks to pass**, selecting `CI gate` after its first run. Leave the bypass list empty to apply these rules to administrators and automation too. The workflow alone does not block direct pushes.
