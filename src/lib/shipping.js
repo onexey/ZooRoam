@@ -1,9 +1,13 @@
 (() => {
   const checkedOn = "2026-12-12";
   const countries = ZooRoamShops.shops.filter((shop) => !["com", "ch-fr"].includes(shop.key))
-    .map((shop) => ({ key: shop.key === "ch-de" ? "ch" : shop.key, name: shop.name.replace(/ \([^)]*\)$/, "") }))
+    .map((shop) => ({
+      key: shop.key === "ch-de" ? "ch" : shop.key,
+      name: shop.key === "es" ? "Spain (mainland)" : shop.name.replace(/ \([^)]*\)$/, "")
+    }))
     .concat([
       { key: "es-ib", name: "Balearic Islands (Spain)" },
+      { key: "es-cn", name: "Canary Islands (Spain)" },
       { key: "ee", name: "Estonia" }, { key: "lv", name: "Latvia" },
       { key: "lt", name: "Lithuania" }, { key: "lu", name: "Luxembourg" },
       { key: "li", name: "Liechtenstein" }, { key: "ni", name: "Northern Ireland" }
@@ -82,6 +86,11 @@
       data = ["EUR", 9, [[9, 3.99], [63, 0]]];
     } else if (shop.key === "it" && destination === "ch") {
       data = ["EUR", 9, [[9, 9.99]]];
+    } else if (shop.key === "es" && destination === "es-ib") {
+      data = ["EUR", 15, [[15, 5.99], [49, 0]]];
+    } else if (shop.key === "es" && destination === "es-cn") {
+      // The shop states a €15 minimum but only publishes fees from €39.
+      data = ["EUR", 39, [[39, 9.99], [79, 6.99], [99, 0]]];
     } else if (shop.key === "si" && destination === "hr") {
       data = ["EUR", 15, [[15, 9.99]]];
     } else if (shop.key === "fi" && ["ee", "lv", "lt"].includes(destination)) {
