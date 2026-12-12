@@ -458,7 +458,10 @@ function contentHarness(sendMessage, initialSettings = {}, options = {}) {
     scripts: scriptsFor(english).map((textContent) => ({ textContent })),
     body: { append(element) { element.isConnected = true; } }
   };
-  const location = { href: options.cart ? "https://www.zooplus.com/checkout/cart" : "https://www.zooplus.com/shop/example/207893" };
+  const location = {
+    href: options.cart ? "https://www.zooplus.com/checkout/cart" : "https://www.zooplus.com/shop/example/207893",
+    reload: () => { location.reloaded = true; }
+  };
   const context = {
     document, location, URL, Intl, ZooRoamParser: parser, ZooRoamShops: shops, ZooRoamShipping: shipping,
     console: { error() {} }, setInterval(fn) { tick = fn; },
@@ -710,6 +713,35 @@ test("empty or unsupported cart items do not produce a misleading comparison", a
     for (let i = 0; i < 3; i++) await new Promise(setImmediate);
     assert.equal(ui.elements.find((element) => element.className === "pill-message").textContent, expected);
     assert.equal(sent.length, 0);
+  }
+});
+
+test("invalidated basket connections stop requests and offer a browser page reload", async () => {
+  for (const stage of ["lookupCartItem", "planBasket"]) {
+    for (const synchronous of [true, false]) {
+      const sent = [];
+      const ui = contentHarness((request) => {
+        sent.push(request);
+        if (request.type === stage) {
+          const error = new Error("Extension context invalidated.");
+          if (synchronous) throw error;
+          return Promise.reject(error);
+        }
+        return Promise.resolve({ status: "ok", ean: "3182550725514", pack: 1 });
+      }, { shippingCountry: "be" }, {
+        cart: true, articles: [{ shopId: "207893.11", quantity: 1, type: "Standard" }]
+      });
+      for (let i = 0; i < 3; i++) await new Promise(setImmediate);
+      assert.equal(ui.elements.find((element) => element.className === "pill-message").textContent, "Reload this page");
+      assert.match(ui.elements.find((element) => element.className === "foot").textContent, /Reload this browser page/);
+      const count = sent.length;
+      ui.tick();
+      ui.changeCountry("nl");
+      await new Promise(setImmediate);
+      assert.equal(sent.length, count);
+      ui.elements.find((element) => element.textContent === "Reload page").click();
+      assert.equal(ui.location.reloaded, true);
+    }
   }
 });
 

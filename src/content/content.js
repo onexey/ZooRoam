@@ -117,6 +117,35 @@
   let settingsVersion = 0;
   let cartReadId = 0;
   let refreshReadId;
+  let contextInvalidated = false;
+
+  function invalidateContext(error) {
+    if (!/Extension context invalidated/i.test(error?.message)) return false;
+    if (!contextInvalidated) {
+      contextInvalidated = true;
+      generation++;
+      cartReadId++;
+      settingsVersion++;
+      queue = [];
+      console.error("ZooRoam extension connection lost:", error);
+      status.textContent = "Extension connection lost. Reload this page.";
+      showPillMessage("Reload this page");
+      rows.replaceChildren();
+      foot.textContent = "The extension was reloaded or updated. Reload this browser page to reconnect.";
+      refresh.textContent = "Reload page";
+      settings.disabled = true;
+    }
+    return true;
+  }
+
+  async function sendMessage(request) {
+    try {
+      return await chrome.runtime.sendMessage(request);
+    } catch (error) {
+      invalidateContext(error);
+      throw error;
+    }
+  }
   const euro = new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" });
 
   function showPillMessage(message) {
@@ -248,7 +277,7 @@
       const request = cartMode ?
         { type: "lookupBasket", target: job.item.shop.key, items: job.items } :
         { type: "lookupVariant", target: job.item.shop.key, ean: job.ean, pack: job.pack };
-      chrome.runtime.sendMessage({ ...request, refresh: job.refresh }).then((result) => {
+      sendMessage({ ...request, refresh: job.refresh }).then((result) => {
         if (job.generation !== generation) return;
         if (result?.status === "available") {
           const links = cartMode ? result.links : [result.url];
@@ -291,7 +320,7 @@
       return;
     }
     render();
-    chrome.runtime.sendMessage({ type: "getRates", refresh }).then((response) => {
+    sendMessage({ type: "getRates", refresh }).then((response) => {
       if (current !== generation) return;
       if (response?.status !== "ok") throw new Error("Exchange rates unavailable");
       rates = response;
@@ -317,7 +346,7 @@
     showPillMessage("Calculating shopping plan...");
     foot.textContent = "Comparing item assignments and standard delivery costs.";
     try {
-      const result = await chrome.runtime.sendMessage({ type: "planBasket", items, refresh });
+      const result = await sendMessage({ type: "planBasket", items, refresh });
       if (current !== generation) return;
       if (result?.status === "error") throw new Error(result.message || "Basket plan failed");
       const messages = {
@@ -489,7 +518,7 @@
             !Number.isSafeInteger(article.quantity) || article.quantity < 1) {
           throw new Error("Unsupported basket item");
         }
-        const result = await chrome.runtime.sendMessage({ type: "lookupCartItem", sku: article.sku, refresh });
+        const result = await sendMessage({ type: "lookupCartItem", sku: article.sku, refresh });
         if (current !== generation) return;
         if (result?.status !== "ok") throw new Error("Could not resolve basket item");
         items.push({ ean: result.ean, pack: result.pack, quantity: article.quantity });
@@ -504,6 +533,7 @@
   }
 
   function update({ refresh = false, force = refresh } = {}) {
+    if (contextInvalidated) return;
     if (cartMode) {
       updateCart(force, refresh);
       return;
@@ -548,6 +578,7 @@
   }
 
   function settingsError(error) {
+    if (invalidateContext(error)) return;
     generation++;
     cartReadId++;
     queue = [];
@@ -560,8 +591,9 @@
   }
 
   function loadSettings(refresh = false) {
+    if (contextInvalidated) return;
     const version = ++settingsVersion;
-    chrome.storage.local.get(["disabledDomains", "shippingCountry"]).then((values) => {
+    Promise.resolve().then(() => chrome.storage.local.get(["disabledDomains", "shippingCountry"])).then((values) => {
       if (version !== settingsVersion) return;
       disabled = ZooRoamShops.disabledDomains(values.disabledDomains);
       shippingCountry = ZooRoamShipping.country(values.shippingCountry);
@@ -572,6 +604,7 @@
   }
 
   chrome.storage.onChanged.addListener((changes, area) => {
+    if (contextInvalidated) return;
     if (area !== "local" || (!changes.disabledDomains && !changes.shippingCountry)) return;
     if (!disabled) {
       loadSettings();
@@ -593,11 +626,17 @@
       settingsError(error);
     }
   });
-  refresh.addEventListener("click", () => disabled ? update({ refresh: true }) : loadSettings(true));
+  refresh.addEventListener("click", () => {
+    if (contextInvalidated) location.reload();
+    else if (disabled) update({ refresh: true });
+    else loadSettings(true);
+  });
   settings.addEventListener("click", () => {
-    chrome.runtime.sendMessage({ type: "openSettings" }).then((response) => {
+    if (contextInvalidated) return;
+    sendMessage({ type: "openSettings" }).then((response) => {
       if (response?.status !== "ok") throw new Error("Could not open settings");
     }).catch((error) => {
+      if (contextInvalidated) return;
       console.error("ZooRoam:", error);
       status.textContent = "Could not open settings.";
     });
