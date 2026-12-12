@@ -79,6 +79,8 @@
     } else if (shop.key === "fr" && destination === "be") {
       // Assume the published €3.99 fee applies until free delivery starts at €63.
       data = ["EUR", 9, [[9, 3.99], [63, 0]]];
+    } else if (shop.key === "it" && destination === "ch") {
+      data = ["EUR", 9, [[9, 9.99]]];
     } else if (shop.key.startsWith("ch-") && destination === "li") {
       data = domestic.ch;
     } else if (shop.key === "cz" && destination === "sk") {

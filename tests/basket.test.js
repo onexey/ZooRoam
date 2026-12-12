@@ -39,6 +39,16 @@ test("delivery tiers use native order subtotals and verified destination routes"
   assert.throws(() => shipping.country("com"), /Invalid shipping country/);
 });
 
+test("the Italian shop charges a flat delivery fee to Switzerland", () => {
+  const it = shops.find((shop) => shop.key === "it");
+  const tariff = shipping.tariff(it, "ch");
+  assert.equal(tariff.currency, "EUR");
+  assert.equal(shipping.cost(tariff, 899), null);
+  assert.equal(shipping.cost(tariff, 900), 999);
+  assert.equal(shipping.cost(tariff, 5000), 999);
+  assert.equal(shipping.cost(shipping.tariff(it, "it"), 5000), 0);
+});
+
 test("the German shop uses destination-specific shipping fees and order limits", () => {
   const de = shops.find((shop) => shop.key === "de");
   for (const [destination, fee, freeFrom] of [
