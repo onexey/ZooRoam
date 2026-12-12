@@ -64,6 +64,9 @@
       data = domestic[destination];
     } else if (shop.key === "nl" && destination === "be") {
       data = domestic.nl;
+    } else if (shop.key === "fr" && destination === "be") {
+      // International table: home delivery €3.99 to €48.99, free from €63; €49–€62.99 is unpublished.
+      data = ["EUR", 9, [[9, 3.99], [49, null], [63, 0]]];
     } else if (shop.key.startsWith("ch-") && destination === "li") {
       data = domestic.ch;
     } else if (shop.key === "cz" && destination === "sk") {
@@ -78,7 +81,8 @@
     return {
       currency, minimum: Math.round(minimum * 100),
       maximum: maximum === undefined ? Infinity : Math.round(maximum * 100),
-      tiers: tiers.map(([from, fee]) => [Math.round(from * 100), Math.round(fee * 100)]),
+      // A null fee marks an unpublished band; orders in it are not planned.
+      tiers: tiers.map(([from, fee]) => [Math.round(from * 100), fee === null ? null : Math.round(fee * 100)]),
       source: `https://www.${shop.domain}/info/about/${shop.key === "pl" ? "shipping" : "shippingcosts"}`
     };
   }

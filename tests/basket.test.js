@@ -25,7 +25,12 @@ test("delivery tiers use native order subtotals and verified destination routes"
   assert.equal(shipping.cost(tariff, 2900), 299);
   assert.equal(shipping.cost(tariff, 2901), 0);
   assert.equal(shipping.tariff(de, "nl"), null);
-  assert.equal(shipping.tariff(shops.find((shop) => shop.key === "fr"), "be"), null);
+  const frBe = shipping.tariff(shops.find((shop) => shop.key === "fr"), "be");
+  assert.equal(shipping.cost(frBe, 899), null);
+  assert.equal(shipping.cost(frBe, 4899), 399);
+  assert.equal(shipping.cost(frBe, 4900), null);
+  assert.equal(shipping.cost(frBe, 6299), null);
+  assert.equal(shipping.cost(frBe, 6300), 0);
   assert.equal(shipping.tariff(com, "uk"), null);
   assert.equal(shipping.cost(shipping.tariff(com, "nl"), 4899), 599);
   assert.equal(shipping.cost(shipping.tariff(com, "nl"), 4900), 0);
@@ -88,6 +93,16 @@ test("plans honor partial availability, order limits and zero-priced lines", asy
     entry("cz", [null], { currency: "CZK" }), entry("de", [10], { fee: 3 })
   ], { EUR: 1 });
   assert.equal(missingCurrency.total, 13);
+});
+
+test("plans never place a shop order in an unpublished delivery-fee band", async () => {
+  const gap = entry("fr", [30, 30], { minimum: 9, fee: 3.99 });
+  gap.tariff = shipping.tariff(gap.shop, "be");
+  assert.equal((await optimize(items(2), [gap], { EUR: 1 })).status, "no_plan");
+  const result = await optimize(items(2), [gap, entry("de", [40, 40], { fee: 5 })], { EUR: 1 });
+  assert.equal(result.status, "available");
+  assert.ok(Math.abs(result.total - 78.99) < 1e-9);
+  assert.deepEqual(result.orders.map((order) => order.shop.key).sort(), ["de", "fr"]);
 });
 
 test("large equal-price baskets keep one order without enumerating every partition", async () => {
