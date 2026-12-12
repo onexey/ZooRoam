@@ -7,6 +7,33 @@
   const deliveryOnly = document.getElementById("delivery-only");
   const inputs = new Map();
   let disabled;
+  let automatic = false;
+
+  function manualSelection() {
+    const next = new Set(disabled);
+    for (const [domain, input] of inputs) {
+      if (input.checked) next.delete(domain);
+      else next.add(domain);
+    }
+    return next;
+  }
+
+  function updateSelection() {
+    if (!disabled) return;
+    if (deliveryOnly.checked) {
+      if (!automatic) disabled = manualSelection();
+      const eligible = new Set(shippingCountry.value ? ZooRoamShops.shops
+        .filter((shop) => ZooRoamShipping.tariff(shop, shippingCountry.value)).map((shop) => shop.domain) : []);
+      for (const [domain, input] of inputs) input.checked = eligible.has(domain);
+    } else if (automatic) {
+      for (const [domain, input] of inputs) input.checked = !disabled.has(domain);
+    }
+    automatic = deliveryOnly.checked;
+    countries.disabled = automatic;
+  }
+
+  deliveryOnly.addEventListener("change", updateSelection);
+  shippingCountry.addEventListener("change", updateSelection);
 
   for (const destination of [{ key: "", name: "Select your shipping country" }, ...ZooRoamShipping.countries]) {
     const option = document.createElement("option");
@@ -31,7 +58,7 @@
     shippingCountry.value = ZooRoamShipping.country(values.shippingCountry);
     deliveryOnly.checked = values.deliveryOnly === true;
     for (const [domain, input] of inputs) input.checked = !disabled.has(domain);
-    countries.disabled = false;
+    updateSelection();
     save.disabled = false;
     shippingCountry.disabled = false;
     deliveryOnly.disabled = false;
@@ -55,11 +82,7 @@
     countries.disabled = true;
     shippingCountry.disabled = true;
     deliveryOnly.disabled = true;
-    const next = new Set(disabled);
-    for (const [domain, input] of inputs) {
-      if (input.checked) next.delete(domain);
-      else next.add(domain);
-    }
+    const next = deliveryOnly.checked ? new Set(disabled) : manualSelection();
     try {
       await chrome.storage.local.set({
         disabledDomains: Array.from(next), shippingCountry: ZooRoamShipping.country(shippingCountry.value),
@@ -72,7 +95,7 @@
       status.textContent = "Could not save settings. Please try again.";
     } finally {
       save.disabled = false;
-      countries.disabled = false;
+      updateSelection();
       shippingCountry.disabled = false;
       deliveryOnly.disabled = false;
     }

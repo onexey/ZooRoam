@@ -307,7 +307,7 @@
   }
 
   function comparisonShops() {
-    const enabled = ZooRoamShops.shops.filter((shop) => !disabled.has(shop.domain));
+    const enabled = ZooRoamShops.shops.filter((shop) => deliveryOnly || !disabled.has(shop.domain));
     if (!enabled.length) return noComparison("No shops enabled", "Choose countries in Settings.");
     if (!deliveryOnly) return enabled;
     if (!shippingCountry) {

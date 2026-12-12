@@ -648,12 +648,12 @@ test("product lookups follow the opt-in delivery filter and update with the dest
   sent.length = 0;
   ui.changeDeliveryOnly(true);
   await new Promise(setImmediate);
-  assert.deepEqual(targets(), ["be", "com", "fr", "nl"]);
+  assert.deepEqual(targets(), ["be", "com", "de", "fr", "nl"]);
 
   sent.length = 0;
   ui.changeCountry("ch");
   await new Promise(setImmediate);
-  assert.deepEqual(targets(), ["ch-de", "ch-fr", "com", "it"]);
+  assert.deepEqual(targets(), ["ch-de", "ch-fr", "com", "de", "it"]);
 
   sent.length = 0;
   ui.changeDeliveryOnly(false);
@@ -661,7 +661,7 @@ test("product lookups follow the opt-in delivery filter and update with the dest
   assert.equal(targets().length, shops.shops.length - 1);
 });
 
-test("delivery-only comparisons do not fall back to unverified shops", async () => {
+test("delivery-only comparisons require a destination even when manual shops are selected", async () => {
   for (const cart of [false, true]) {
     const sent = [];
     const ui = contentHarness(async (request) => { sent.push(request); }, {
@@ -671,9 +671,6 @@ test("delivery-only comparisons do not fall back to unverified shops", async () 
     const pill = ui.elements.find((element) => element.className === "pill-message");
     await new Promise(setImmediate);
     assert.equal(pill.textContent, "Shipping country needed");
-    ui.changeCountry("nl");
-    await new Promise(setImmediate);
-    assert.equal(pill.textContent, "No delivery routes");
     assert.deepEqual(sent, []);
   }
 });
@@ -820,7 +817,7 @@ test("settings page saves selected countries and delivery filtering and groups S
   const nodes = {};
   const makeElement = () => ({
     children: [], append(...children) { this.children.push(...children); },
-    addEventListener(_name, fn) { this.submit = fn; }
+    addEventListener(name, fn) { this[name] = fn; }
   });
   for (const id of ["settings", "countries", "save", "status", "shipping-country", "delivery-only"]) nodes[id] = makeElement();
   let stored;
@@ -840,21 +837,48 @@ test("settings page saves selected countries and delivery filtering and groups S
   const switzerland = labels.filter((label) => label.children[1].textContent.includes("zooplus.ch"));
   assert.equal(germany.children[0].checked, false);
   assert.equal(switzerland.length, 1);
-  germany.children[0].checked = true;
   switzerland[0].children[0].checked = false;
   assert.equal(nodes["shipping-country"].value, "");
   assert.equal(nodes["delivery-only"].checked, false);
   nodes["delivery-only"].checked = true;
+  nodes["delivery-only"].change();
   await nodes.settings.submit({ preventDefault() {} });
   assert.equal(stored, undefined);
   assert.match(nodes.status.textContent, /Select a shipping country/);
 
   nodes["shipping-country"].value = "nl";
+  nodes["shipping-country"].change();
+  assert.equal(nodes.countries.disabled, true);
+  assert.deepEqual(labels.filter((label) => label.children[0].checked)
+    .map((label) => label.children[1].textContent.match(/\(([^)]+)\)$/)[1]).sort(), ["zooplus.com", "zooplus.nl"]);
   await nodes.settings.submit({ preventDefault() {} });
-  assert.deepEqual(Array.from(stored.disabledDomains), ["zooplus.ch"]);
+  assert.deepEqual(Array.from(stored.disabledDomains), ["zooplus.de", "zooplus.ch"]);
   assert.equal(stored.shippingCountry, "nl");
   assert.equal(stored.deliveryOnly, true);
   assert.equal(nodes.status.textContent, "Settings saved.");
+  assert.equal(nodes.countries.disabled, true);
+  nodes["shipping-country"].value = "be";
+  nodes["shipping-country"].change();
+  assert.equal(germany.children[0].checked, true);
+  nodes["delivery-only"].checked = false;
+  nodes["delivery-only"].change();
+  assert.equal(nodes.countries.disabled, false);
+  assert.equal(germany.children[0].checked, false);
+  assert.equal(switzerland[0].children[0].checked, false);
+});
+
+test("automatic basket plans ignore manual exclusions but query only verified routes", async () => {
+  const service = worker({ settings: {
+    shippingCountry: "nl", deliveryOnly: true,
+    disabledDomains: shops.shops.map((shop) => shop.domain)
+  } });
+  const result = await service.send({
+    type: "planBasket", items: [{ ean: english[1].ean, pack: 1, quantity: 1 }]
+  }, "https://www.zooplus.com/checkout/cart");
+  assert.equal(result.status, "available");
+  assert.ok(service.calls.some((url) => new URL(url).hostname === "www.zooplus.nl"));
+  assert.ok(service.calls.every((url) => ["www.ecb.europa.eu", "www.zooplus.nl", "www.zooplus.com"]
+    .includes(new URL(url).hostname)));
 });
 
 test("shopping plans use partial shop matches, quantities and delivery, not per-item cheapest prices", async () => {

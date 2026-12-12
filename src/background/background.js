@@ -202,11 +202,11 @@ async function lookupBasket(shop, items, refresh) {
 }
 
 async function planBasket(items, refresh) {
-  const settings = await chrome.storage.local.get(["disabledDomains", "shippingCountry"]);
+  const settings = await chrome.storage.local.get(["disabledDomains", "shippingCountry", "deliveryOnly"]);
   const destination = ZooRoamShipping.country(settings.shippingCountry);
   if (!destination) return { status: "country_required" };
   const disabled = ZooRoamShops.disabledDomains(settings.disabledDomains);
-  const enabled = ZooRoamShops.shops.filter((shop) => !disabled.has(shop.domain));
+  const enabled = ZooRoamShops.shops.filter((shop) => settings.deliveryOnly === true || !disabled.has(shop.domain));
   const entries = enabled.flatMap((shop) => {
     const tariff = ZooRoamShipping.tariff(shop, destination);
     return tariff ? [{ shop, tariff }] : [];
