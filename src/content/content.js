@@ -214,6 +214,22 @@
           linksContainer.append(link);
         });
         if (cartMode) row.append(linksContainer);
+      } else if (result?.status === "partial") {
+        price.className += " muted";
+        price.textContent = `${result.label} · ${result.items.length}/${result.count} items`;
+        row.append(code, name, price);
+        const linksContainer = document.createElement("div");
+        linksContainer.className = "cart-links";
+        result.links.forEach((url, position) => {
+          const link = document.createElement("a");
+          link.href = url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.setAttribute("aria-label", `Open item ${result.items[position] + 1} in ${shop.name}`);
+          link.textContent = `Item ${result.items[position] + 1}`;
+          linksContainer.append(link);
+        });
+        row.append(linksContainer);
       } else {
         price.className += " muted";
         price.textContent = !result ? "Looking up..." :
@@ -239,6 +255,12 @@
           if (!Array.isArray(links) || !links.length || links.some((link) =>
             ZooRoamShops.shopForUrl(new URL(link))?.key !== job.item.shop.key
           ) || result.url !== links[0]) throw new Error("Invalid product link");
+        }
+        if (result?.status === "partial" && (!cartMode || !Array.isArray(result.links) || !result.links.length ||
+            !Array.isArray(result.items) || result.items.length !== result.links.length ||
+            result.count !== job.items.length || result.items.some((index) => !Number.isSafeInteger(index) || !job.items[index]) ||
+            result.links.some((link) => ZooRoamShops.shopForUrl(new URL(link))?.key !== job.item.shop.key))) {
+          throw new Error("Invalid partial basket");
         }
         job.item.result = result || { status: "error" };
         render();
@@ -509,11 +531,6 @@
       const variant = ZooRoamParser.findVariant(variants, (item) => item.variantId === Number(match[2]));
       if (!variant) throw new Error("Active variant data could not be found");
       failedScripts = undefined;
-      chrome.runtime.sendMessage({
-        type: "rememberVariant", sku, ean: variant.ean, pack: ZooRoamParser.packCount(variant.description)
-      }).then((response) => {
-        if (response?.status !== "ok") throw new Error("Could not cache product variant");
-      }).catch((error) => console.error("ZooRoam:", error));
       compare(variant, refresh);
     } catch (error) {
       generation++;

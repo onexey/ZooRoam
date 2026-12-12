@@ -25,6 +25,7 @@ test("delivery tiers use native order subtotals and verified destination routes"
   assert.equal(shipping.cost(tariff, 2900), 299);
   assert.equal(shipping.cost(tariff, 2901), 0);
   assert.equal(shipping.tariff(de, "nl"), null);
+  assert.equal(shipping.cost(shipping.tariff(shops.find((shop) => shop.key === "fr"), "be"), 5900), 0);
   assert.equal(shipping.tariff(com, "uk"), null);
   assert.equal(shipping.cost(shipping.tariff(com, "nl"), 4899), 599);
   assert.equal(shipping.cost(shipping.tariff(com, "nl"), 4900), 0);

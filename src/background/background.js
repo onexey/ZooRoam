@@ -174,21 +174,31 @@ async function lookupBasket(shop, items, refresh) {
   let total = 0;
   let currency;
   const links = [];
+  const found = [];
   const prices = new Map();
-  for (const item of items) {
+  for (const [index, item] of items.entries()) {
     const key = `${item.ean}:${item.pack}`;
     const result = prices.get(key) ?? await lookupVariant(shop, item.ean, item.pack, refresh);
-    if (result.status !== "available") return { status: result.status };
     prices.set(key, result);
+    if (result.status !== "available") continue;
+    found.push(index);
     if (currency && currency !== result.currency) throw new Error("Mixed currencies in basket");
     currency = result.currency;
     total += result.value * item.quantity;
     if (!Number.isFinite(total) || total > Number.MAX_SAFE_INTEGER / 100) throw new Error("Invalid basket total");
     links.push(result.url);
   }
+  if (!found.length) {
+    const statuses = [...prices.values()].map((result) => result.status);
+    return { status: statuses.includes("out_of_stock") ? "out_of_stock" : "not_found" };
+  }
   const value = Math.round(total * 100) / 100;
   const label = new Intl.NumberFormat(shop.locale, { style: "currency", currency }).format(value);
-  return { status: "available", value, currency, label, url: links[0], links };
+  // Partial subtotals are shown but never ranked against complete baskets.
+  return {
+    status: found.length === items.length ? "available" : "partial",
+    value, currency, label, url: links[0], links, items: found, count: items.length
+  };
 }
 
 async function planBasket(items, refresh) {
@@ -262,7 +272,7 @@ async function fetchRates(refresh) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (!["lookupVariant", "lookupCartItem", "lookupBasket", "planBasket", "rememberVariant", "getRates", "openSettings"].includes(message?.type)) return;
+  if (!["lookupVariant", "lookupCartItem", "lookupBasket", "planBasket", "getRates", "openSettings"].includes(message?.type)) return;
   let senderUrl;
   try {
     senderUrl = new URL(sender.url);
@@ -288,26 +298,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       console.error("ZooRoam exchange rates failed:", error);
       sendResponse({ status: "error", message: "Exchange rates unavailable" });
     });
-    return true;
-  }
-  if (message.type === "rememberVariant") {
-    const productId = senderUrl.pathname.replace(/\/+$/, "").split("/").pop();
-    const selectedSku = senderUrl.searchParams.get("activeVariant");
-    if (!ZooRoamShops.shopForUrl(senderUrl) || typeof message.sku !== "string" ||
-        !/^\d{1,15}\.\d{1,8}$/.test(message.sku) ||
-        message.sku.split(".")[0] !== productId || (selectedSku && selectedSku !== message.sku) ||
-        typeof message.ean !== "string" || !/^\d{8,14}$/.test(message.ean) ||
-        !Number.isSafeInteger(message.pack) || message.pack < 1) {
-      sendResponse({ status: "error", message: "Invalid product variant" });
-      return;
-    }
-    cached(`variant:${source.key}:${message.sku}`,
-      async () => ({ status: "ok", ean: message.ean, pack: message.pack }), () => true)
-      .then(() => sendResponse({ status: "ok" }))
-      .catch((error) => {
-        console.error("ZooRoam variant cache failed:", error);
-        sendResponse({ status: "error", message: "Could not cache product variant" });
-      });
     return true;
   }
   if (message.type === "lookupCartItem") {

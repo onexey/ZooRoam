@@ -64,6 +64,9 @@
       data = domestic[destination];
     } else if (shop.key === "nl" && destination === "be") {
       data = domestic.nl;
+    } else if (shop.key === "fr" && destination === "be") {
+      // Delivery confirmed by a Belgian customer; no separate tariff is published, so French tiers apply.
+      data = domestic.fr;
     } else if (shop.key.startsWith("ch-") && destination === "li") {
       data = domestic.ch;
     } else if (shop.key === "cz" && destination === "sk") {
