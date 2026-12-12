@@ -13,9 +13,9 @@ Use the text below for the Developer Dashboard. Review it against the current ex
 >
 > On a supported product page, ZooRoam automatically looks for the selected variant in each enabled shop. It matches product EAN and pack count, shows the lowest price found so far, and links to the product. Expand the panel to compare all results. Choose which countries to include in Settings.
 >
-> On a supported cart page, ZooRoam compares item subtotals for the complete basket across enabled shops. It links to matching products but does not transfer your basket. Only standard basket items are supported.
+> On a supported cart page, choose your shipping country in Settings to find the lowest estimated shopping plan across enabled shops with verified delivery tariffs. The plan groups items into orders and includes standard delivery, minimum orders and free-shipping thresholds. It links to matching products but does not transfer your basket. Only standard basket items are supported.
 >
-> Prices exclude delivery and conditional discounts. Currency conversions are estimates based on European Central Bank reference rates. Availability, delivery destinations, and prices can change; check the final price and delivery options at checkout.
+> Product prices exclude delivery. Basket delivery estimates use hard-coded published rates and exclude weight, postcode surcharges, customs and conditional discounts. Currency conversions use European Central Bank reference rates. Availability, delivery destinations, and prices can change; check the final price and delivery options at checkout.
 >
 > ZooRoam reads product and cart information to perform comparisons, requests matching products from enabled shops, and saves country preferences and a temporary price cache locally. See the privacy policy for details.
 

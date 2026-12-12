@@ -5,6 +5,8 @@ const vm = require("node:vm");
 const nodePath = require("node:path");
 const parser = require("../src/lib/parser.js");
 const shops = require("../src/lib/shops.js");
+const shipping = require("../src/lib/shipping.js");
+const basket = require("../src/lib/basket.js");
 const manifest = require("../manifest.json");
 
 const root = nodePath.resolve(__dirname, "..");
@@ -38,10 +40,13 @@ function worker(options = {}) {
   const clock = options.clock ?? { now: Date.now() };
   const context = {
     URL, AbortSignal, Date: class extends Date { static now() { return clock.now; } },
-    ZooRoamParser: parser, ZooRoamShops: shops,
+    ZooRoamParser: parser, ZooRoamShops: shops, ZooRoamShipping: shipping, ZooRoamBasket: basket,
+    setTimeout,
     importScripts(...files) {
       for (const file of files) {
-        assert.ok(fs.existsSync(nodePath.resolve(root, nodePath.dirname(manifest.background.service_worker), file)), file);
+        const resource = nodePath.resolve(root, nodePath.dirname(manifest.background.service_worker), file);
+        assert.ok(fs.existsSync(resource), file);
+        vm.runInNewContext(fs.readFileSync(resource, "utf8"), context);
       }
     },
     console: { error() {} },
@@ -56,7 +61,8 @@ function worker(options = {}) {
       if (String(url).includes("/suggestions?")) {
         return { ok: true, json: async () => options.suggestions ?? { products: [{ path, shopIdentifier: 197316 }] } };
       }
-      const variants = options.pages?.[new URL(url).pathname] ?? options.variants ?? english;
+      const variants = options.shopVariants?.[new URL(url).hostname] ??
+        options.pages?.[new URL(url).pathname] ?? options.variants ?? english;
       return {
         ok: true, url: options.redirect ?? String(url),
         text: async () => scriptsFor(variants).map((s) => `<script>${s}</script>`).join("")
@@ -71,7 +77,7 @@ function worker(options = {}) {
         onRemoved: { addListener(fn) { onRemoved = fn; } },
         query: async () => Array.from({ length: tabs.count }, () => ({}))
       },
-      storage: { session: {
+      storage: { local: { get: async () => options.settings ?? {} }, session: {
         get: async (key) => key === null ? { ...cache } : { [key]: cache[key] },
         set: async (values) => Object.assign(cache, values),
         remove: async (keys) => { for (const key of [keys].flat()) delete cache[key]; }
@@ -208,14 +214,19 @@ test("resolves cart SKUs and compares the entire basket with quantities", async 
   assert.ok(service.calls.every((url) => !url.includes("/checkout/")));
 });
 
-test("rejects incomplete or invalid basket comparisons", async () => {
+test("reports partial baskets and rejects invalid basket comparisons", async () => {
   const service = worker({ variants: [english[1]] });
   const sender = "https://www.zooplus.com/checkout/cart";
   const request = { type: "lookupBasket", target: "de", items: [
     { ean: "3182550725514", pack: 1, quantity: 2 },
     { ean: "3182550725514", pack: 2, quantity: 1 }
   ] };
-  assert.equal((await service.send(request, sender)).status, "not_found");
+  const partial = await service.send(request, sender);
+  assert.equal(partial.status, "partial");
+  assert.equal(partial.value, 116);
+  assert.equal(JSON.stringify(partial.items), "[0]");
+  assert.equal(partial.count, 2);
+  assert.equal((await service.send({ ...request, items: [request.items[1]] }, sender)).status, "not_found");
   assert.equal((await service.send({ ...request, items: [{ ean: "3182550725514", pack: 1, quantity: 0 }] }, sender)).status, "error");
   assert.equal((await service.send(request)).status, "error");
   assert.equal((await service.send({ type: "lookupCartItem", sku: "../../x" }, sender)).status, "error");
@@ -262,15 +273,14 @@ test("reads and caches ECB reference rates and reports failures", async () => {
   }
 });
 
-test("shares prices and source variant mappings between product and basket across worker restarts", async () => {
+test("shares cached prices and cart variant mappings across worker restarts", async () => {
   const cache = {};
   const service = worker({ cache });
-  const product = "https://www.zooplus.com/shop/example/207893?activeVariant=207893.11";
-  assert.equal((await service.send({ type: "rememberVariant", sku: "207893.11", ean: "3182550725514", pack: 1 }, product)).status, "ok");
-  assert.equal((await service.send(message("de"), product)).status, "available");
-  assert.equal(service.calls.length, 2);
-  const restarted = worker({ cache });
   const cart = "https://www.zooplus.com/checkout/cart";
+  assert.equal((await service.send({ type: "lookupCartItem", sku: "207893.11" }, cart)).status, "ok");
+  assert.equal((await service.send(message("de"))).status, "available");
+  const calls = service.calls.length;
+  const restarted = worker({ cache });
   const item = await restarted.send({ type: "lookupCartItem", sku: "207893.11" }, cart);
   assert.equal(item.ean, "3182550725514");
   const basket = await restarted.send({ type: "lookupBasket", target: "de", items: [
@@ -278,16 +288,7 @@ test("shares prices and source variant mappings between product and basket acros
   ] }, cart);
   assert.equal(basket.value, 116);
   assert.equal(restarted.calls.length, 0);
-  assert.equal((await restarted.send(message("de"), product)).status, "available");
-  assert.equal(restarted.calls.length, 0);
-});
-
-test("rejects source variant mappings that do not match the product page", async () => {
-  const service = worker();
-  const remember = { type: "rememberVariant", sku: "999999.11", ean: "3182550725514", pack: 1 };
-  assert.equal((await service.send(remember)).status, "error");
-  assert.equal((await service.send({ ...remember, sku: "207893.11" }, "https://www.zooplus.com/checkout/cart")).status, "error");
-  assert.equal(Object.keys(service.cache).length, 0);
+  assert.ok(calls > 0);
 });
 
 test("expires cached prices after ten minutes without extending their lifetime", async () => {
@@ -434,7 +435,6 @@ test("does not restore an in-flight result after the last shop tab closes", asyn
 
 function contentHarness(sendMessage, initialSettings = {}, options = {}) {
   const elements = [];
-  const remembered = [];
   let tick;
   let onChanged;
   const createElement = (tag) => {
@@ -458,9 +458,12 @@ function contentHarness(sendMessage, initialSettings = {}, options = {}) {
     scripts: scriptsFor(english).map((textContent) => ({ textContent })),
     body: { append(element) { element.isConnected = true; } }
   };
-  const location = { href: options.cart ? "https://www.zooplus.com/checkout/cart" : "https://www.zooplus.com/shop/example/207893" };
+  const location = {
+    href: options.cart ? "https://www.zooplus.com/checkout/cart" : "https://www.zooplus.com/shop/example/207893",
+    reload: () => { location.reloaded = true; }
+  };
   const context = {
-    document, location, URL, Intl, ZooRoamParser: parser, ZooRoamShops: shops,
+    document, location, URL, Intl, ZooRoamParser: parser, ZooRoamShops: shops, ZooRoamShipping: shipping,
     console: { error() {} }, setInterval(fn) { tick = fn; },
     MutationObserver: class { observe() {} },
     setTimeout, clearTimeout,
@@ -469,13 +472,7 @@ function contentHarness(sendMessage, initialSettings = {}, options = {}) {
       return { ok: true, json: async () => ({ cart: { articles: options.articles } }) };
     },
     chrome: {
-      runtime: { sendMessage: (request) => {
-        if (request.type === "rememberVariant") {
-          remembered.push(request);
-          return Promise.resolve({ status: "ok" });
-        }
-        return sendMessage(request);
-      } },
+      runtime: { sendMessage },
       storage: {
         local: { get: async () => initialSettings },
         onChanged: { addListener(fn) { onChanged = fn; } }
@@ -484,8 +481,10 @@ function contentHarness(sendMessage, initialSettings = {}, options = {}) {
   };
   vm.runInNewContext(fs.readFileSync(nodePath.join(root, "src/content/content.js"), "utf8"), context);
   return {
-    elements, remembered, location, tick: () => tick(),
-    changeDisabled: (domains) => onChanged({ disabledDomains: { newValue: domains } }, "local")
+    elements, location, tick: () => tick(),
+    changeDisabled: (domains) => onChanged({ disabledDomains: { newValue: domains } }, "local"),
+    changeCountry: (country) => onChanged({ shippingCountry: { newValue: country } }, "local"),
+    changeDeliveryOnly: (enabled) => onChanged({ deliveryOnly: { newValue: enabled } }, "local")
   };
 }
 
@@ -500,8 +499,6 @@ test("automatically loads, ranks converted prices, and updates when the variant 
   };
   const ui = contentHarness(send);
   for (let i = 0; i < 10; i++) await new Promise(setImmediate);
-  assert.equal(ui.remembered[0].sku, "207893.11");
-  assert.equal(ui.remembered[0].ean, "3182550725514");
   assert.equal(sent.filter((request) => request.type === "lookupVariant").length, shops.shops.length);
   const rows = ui.elements.find((element) => element.className === "rows");
   assert.equal(rows.children[0].children[1].textContent, "Czech Republic");
@@ -511,7 +508,6 @@ test("automatically loads, ranks converted prices, and updates when the variant 
   ui.location.href += "?activeVariant=207893.12";
   ui.tick();
   for (let i = 0; i < 10; i++) await new Promise(setImmediate);
-  assert.equal(ui.remembered[1].sku, "207893.12");
   const lookups = sent.filter((request) => request.type === "lookupVariant");
   assert.equal(lookups.length, shops.shops.length * 2);
   assert.ok(lookups.slice(shops.shops.length).every((request) => request.pack === 2));
@@ -637,6 +633,48 @@ test("disabled countries are excluded, including both Swiss languages, and chang
   assert.ok(lookups.some((request) => request.target === "de"));
 });
 
+test("product lookups follow the opt-in delivery filter and update with the destination", async () => {
+  const sent = [];
+  const ui = contentHarness(async (request) => {
+    sent.push(request);
+    return request.type === "getRates" ?
+      { status: "ok", date: "2026-12-09", rates: { EUR: 1 } } : { status: "not_found" };
+  }, { shippingCountry: "be", disabledDomains: ["zooplus.de"] });
+  const targets = () => sent.filter((request) => request.type === "lookupVariant").map((request) => request.target).sort();
+
+  await new Promise(setImmediate);
+  assert.equal(targets().length, shops.shops.length - 1);
+
+  sent.length = 0;
+  ui.changeDeliveryOnly(true);
+  await new Promise(setImmediate);
+  assert.deepEqual(targets(), ["be", "com", "de", "fr", "nl"]);
+
+  sent.length = 0;
+  ui.changeCountry("ch");
+  await new Promise(setImmediate);
+  assert.deepEqual(targets(), ["ch-de", "ch-fr", "com", "de", "it"]);
+
+  sent.length = 0;
+  ui.changeDeliveryOnly(false);
+  await new Promise(setImmediate);
+  assert.equal(targets().length, shops.shops.length - 1);
+});
+
+test("delivery-only comparisons require a destination even when manual shops are selected", async () => {
+  for (const cart of [false, true]) {
+    const sent = [];
+    const ui = contentHarness(async (request) => { sent.push(request); }, {
+      deliveryOnly: true,
+      disabledDomains: shops.shops.filter((shop) => shop.key !== "at").map((shop) => shop.domain)
+    }, { cart, articles: [{ shopId: "207893.11", quantity: 1, type: "Standard" }] });
+    const pill = ui.elements.find((element) => element.className === "pill-message");
+    await new Promise(setImmediate);
+    assert.equal(pill.textContent, "Shipping country needed");
+    assert.deepEqual(sent, []);
+  }
+});
+
 test("settings changes discard pending work for disabled shops", async () => {
   const pending = [];
   const ui = contentHarness((request) => request.type === "getRates" ?
@@ -670,6 +708,10 @@ test("compares enabled shops on cart pages and updates basket quantities", async
       return { status: "available", value: 58 * request.items[0].quantity, currency: "EUR", label: "116 €",
         url: "https://www.zooplus.de/shop/p/197316", links: ["https://www.zooplus.de/shop/p/197316"] };
     }
+    if (request.type === "lookupBasket" && request.target === "fr") {
+      return { status: "partial", value: 10, currency: "EUR", label: "10,00 €", url: "https://www.zooplus.fr/shop/p/1",
+        links: ["https://www.zooplus.fr/shop/p/1"], items: [0], count: request.items.length };
+    }
     return { status: "not_found" };
   }, { disabledDomains: ["zooplus.ch"] }, options);
   for (let i = 0; i < 10; i++) await new Promise(setImmediate);
@@ -680,6 +722,10 @@ test("compares enabled shops on cart pages and updates basket quantities", async
   assert.equal(ui.elements.find((element) => element.className === "pill-country").textContent, "Germany ·");
   assert.match(ui.elements.find((element) => element.className === "pill-price").textContent, /116\.00/);
   assert.match(ui.elements.find((element) => element.className === "foot").textContent, /delivery is unknown/);
+  const rows = ui.elements.find((element) => element.className === "rows");
+  assert.match(rows.children[0].className, /best/);
+  const france = rows.children.find((row) => row.children[1].textContent === "France");
+  assert.equal(france.children[2].textContent, "10,00 € · 1/1 items");
   articles[0].quantity = 3;
   ui.tick();
   for (let i = 0; i < 10; i++) await new Promise(setImmediate);
@@ -713,6 +759,35 @@ test("empty or unsupported cart items do not produce a misleading comparison", a
   }
 });
 
+test("invalidated basket connections stop requests and offer a browser page reload", async () => {
+  for (const stage of ["lookupCartItem", "planBasket"]) {
+    for (const synchronous of [true, false]) {
+      const sent = [];
+      const ui = contentHarness((request) => {
+        sent.push(request);
+        if (request.type === stage) {
+          const error = new Error("Extension context invalidated.");
+          if (synchronous) throw error;
+          return Promise.reject(error);
+        }
+        return Promise.resolve({ status: "ok", ean: "3182550725514", pack: 1 });
+      }, { shippingCountry: "be" }, {
+        cart: true, articles: [{ shopId: "207893.11", quantity: 1, type: "Standard" }]
+      });
+      for (let i = 0; i < 3; i++) await new Promise(setImmediate);
+      assert.equal(ui.elements.find((element) => element.className === "pill-message").textContent, "Reload this page");
+      assert.match(ui.elements.find((element) => element.className === "foot").textContent, /Reload this browser page/);
+      const count = sent.length;
+      ui.tick();
+      ui.changeCountry("nl");
+      await new Promise(setImmediate);
+      assert.equal(sent.length, count);
+      ui.elements.find((element) => element.textContent === "Reload page").click();
+      assert.equal(ui.location.reloaded, true);
+    }
+  }
+});
+
 test("ignores an old basket resolution after quantities change", async () => {
   const pending = [];
   const requests = [];
@@ -738,20 +813,20 @@ test("ignores an old basket resolution after quantities change", async () => {
   assert.ok(comparisons.every((request) => request.items[0].quantity === 3));
 });
 
-test("settings page saves selected countries and groups Swiss languages", async () => {
+test("settings page saves selected countries and delivery filtering and groups Swiss languages", async () => {
   const nodes = {};
   const makeElement = () => ({
     children: [], append(...children) { this.children.push(...children); },
-    addEventListener(_name, fn) { this.submit = fn; }
+    addEventListener(name, fn) { this[name] = fn; }
   });
-  for (const id of ["settings", "countries", "save", "status"]) nodes[id] = makeElement();
+  for (const id of ["settings", "countries", "save", "status", "shipping-country", "delivery-only"]) nodes[id] = makeElement();
   let stored;
   const context = {
-    ZooRoamShops: shops, console,
+    ZooRoamShops: shops, ZooRoamShipping: shipping, console,
     document: { getElementById: (id) => nodes[id], createElement: makeElement },
     chrome: { storage: { local: {
       get: async () => ({ disabledDomains: ["zooplus.de"] }),
-      set: async (value) => { stored = value.disabledDomains; }
+      set: async (value) => { stored = value; }
     } } }
   };
   vm.runInNewContext(fs.readFileSync(nodePath.join(root, "src/options/options.js"), "utf8"), context);
@@ -762,9 +837,207 @@ test("settings page saves selected countries and groups Swiss languages", async 
   const switzerland = labels.filter((label) => label.children[1].textContent.includes("zooplus.ch"));
   assert.equal(germany.children[0].checked, false);
   assert.equal(switzerland.length, 1);
-  germany.children[0].checked = true;
   switzerland[0].children[0].checked = false;
+  assert.equal(nodes["shipping-country"].value, "");
+  assert.equal(nodes["delivery-only"].checked, false);
+  nodes["delivery-only"].checked = true;
+  nodes["delivery-only"].change();
   await nodes.settings.submit({ preventDefault() {} });
-  assert.deepEqual(Array.from(stored), ["zooplus.ch"]);
+  assert.equal(stored, undefined);
+  assert.match(nodes.status.textContent, /Select a shipping country/);
+
+  nodes["shipping-country"].value = "nl";
+  nodes["shipping-country"].change();
+  assert.equal(nodes.countries.disabled, true);
+  assert.deepEqual(labels.filter((label) => label.children[0].checked)
+    .map((label) => label.children[1].textContent.match(/\(([^)]+)\)$/)[1]).sort(), ["zooplus.com", "zooplus.nl"]);
+  await nodes.settings.submit({ preventDefault() {} });
+  assert.deepEqual(Array.from(stored.disabledDomains), ["zooplus.de", "zooplus.ch"]);
+  assert.equal(stored.shippingCountry, "nl");
+  assert.equal(stored.deliveryOnly, true);
   assert.equal(nodes.status.textContent, "Settings saved.");
+  assert.equal(nodes.countries.disabled, true);
+  nodes["shipping-country"].value = "be";
+  nodes["shipping-country"].change();
+  assert.equal(germany.children[0].checked, true);
+  nodes["delivery-only"].checked = false;
+  nodes["delivery-only"].change();
+  assert.equal(nodes.countries.disabled, false);
+  assert.equal(germany.children[0].checked, false);
+  assert.equal(switzerland[0].children[0].checked, false);
+});
+
+test("automatic basket plans ignore manual exclusions but query only verified routes", async () => {
+  const service = worker({ settings: {
+    shippingCountry: "nl", deliveryOnly: true,
+    disabledDomains: shops.shops.map((shop) => shop.domain)
+  } });
+  const result = await service.send({
+    type: "planBasket", items: [{ ean: english[1].ean, pack: 1, quantity: 1 }]
+  }, "https://www.zooplus.com/checkout/cart");
+  assert.equal(result.status, "available");
+  assert.ok(service.calls.some((url) => new URL(url).hostname === "www.zooplus.nl"));
+  assert.ok(service.calls.every((url) => ["www.ecb.europa.eu", "www.zooplus.nl", "www.zooplus.com"]
+    .includes(new URL(url).hostname)));
+});
+
+test("shopping plans use partial shop matches, quantities and delivery, not per-item cheapest prices", async () => {
+  const settings = { shippingCountry: "nl",
+    disabledDomains: shops.shops.filter((shop) => !["com", "nl"].includes(shop.key)).map((shop) => shop.domain) };
+  const variants = (first, second) => [
+    { ...english[0], offers: [offer(first)] }, { ...english[1], offers: [offer(second)] }
+  ];
+  const service = worker({ settings, shopVariants: {
+    "www.zooplus.com": variants(20, 60), "www.zooplus.nl": variants(22, 10)
+  } });
+  const request = { type: "planBasket", items: [
+    { ean: english[0].ean, pack: 1, quantity: 1 }, { ean: english[1].ean, pack: 1, quantity: 2 }
+  ] };
+  const sender = "https://www.zooplus.com/checkout/cart";
+  const together = await service.send(request, sender);
+  // Saving EUR 2 on the first item loses against EUR 5.99 + EUR 2.99 delivery.
+  assert.equal(together.status, "available");
+  assert.equal(together.total, 42);
+  assert.equal(together.orders.length, 1);
+  assert.equal(together.orders[0].shop.key, "nl");
+  assert.deepEqual(Array.from(together.orders[0].items), [0, 1]);
+  const split = await worker({ settings, shopVariants: {
+    "www.zooplus.com": [{ ...english[0], offers: [offer(20)] }],
+    "www.zooplus.nl": [{ ...english[1], offers: [offer(20)] }]
+  } }).send(request, sender);
+  assert.equal(split.status, "available");
+  assert.equal(split.orders.length, 2);
+  assert.ok(Math.abs(split.total - 65.99) < 1e-9);
+  assert.equal(split.orders.find((order) => order.shop.key === "nl").subtotal, 40);
+  assert.equal(split.orders.find((order) => order.shop.key === "com").shipping, 5.99);
+});
+
+test("shopping plans exclude unknown routes and expose missing countries, rates, items and invalid requests", async () => {
+  const request = { type: "planBasket", items: [{ ean: english[1].ean, pack: 1, quantity: 1 }] };
+  const sender = "https://www.zooplus.com/checkout/cart";
+  assert.equal((await worker().send(request, sender)).status, "country_required");
+  assert.equal((await worker().send(request)).status, "error");
+  assert.equal((await worker().send({ ...request, items: [{ ...request.items[0], quantity: 0 }] }, sender)).status, "error");
+  assert.equal((await worker({ settings: { shippingCountry: "unknown" } }).send(request, sender)).status, "error");
+  const settings = { shippingCountry: "nl",
+    disabledDomains: shops.shops.filter((shop) => shop.key !== "de").map((shop) => shop.domain) };
+  const noRoutes = worker({ settings });
+  assert.equal((await noRoutes.send(request, sender)).status, "no_routes");
+  assert.equal(noRoutes.calls.length, 0);
+  settings.disabledDomains = shops.shops.filter((shop) => shop.key !== "nl").map((shop) => shop.domain);
+  assert.equal((await worker({ settings, xml: "<Cube/>" }).send(request, sender)).status, "error");
+  assert.equal((await worker({ settings, suggestions: { products: [] } }).send(request, sender)).status, "not_found");
+  const failed = await worker({ settings, variants: [{ ...english[1], offers: [{ available: true }] }] }).send(request, sender);
+  assert.equal(failed.status, "not_found");
+  assert.equal(failed.failed, 1);
+});
+
+test("basket plans refresh cached prices and ignore disabled shops", async () => {
+  const settings = { shippingCountry: "de",
+    disabledDomains: shops.shops.filter((shop) => shop.key !== "de").map((shop) => shop.domain) };
+  const variants = [{ ...english[1], offers: [offer(20)] }];
+  const service = worker({ settings, variants });
+  const sender = "https://www.zooplus.com/checkout/cart";
+  const request = { type: "planBasket", items: [{ ean: english[1].ean, pack: 1, quantity: 1 }] };
+  const first = await service.send(request, sender);
+  assert.ok(Math.abs(first.total - 22.99) < 1e-9);
+  assert.equal(first.orders.length, 1);
+  assert.equal(first.orders[0].shop.key, "de");
+  variants[0].offers[0] = offer(40);
+  assert.ok(Math.abs((await service.send(request, sender)).total - 22.99) < 1e-9);
+  assert.equal((await service.send({ ...request, refresh: true }, sender)).total, 40);
+  assert.equal((await service.send(request, sender)).total, 40);
+  assert.ok(service.calls.filter((url) => !url.includes("ecb")).every((url) => new URL(url).hostname === "www.zooplus.de"));
+});
+
+test("international Romanian plans combine EUR product prices with RON delivery", async () => {
+  const settings = { shippingCountry: "ro",
+    disabledDomains: shops.shops.filter((shop) => shop.key !== "com").map((shop) => shop.domain) };
+  const service = worker({
+    settings,
+    xml: "<Cube time='2026-12-09'><Cube currency='RON' rate='5.0'/></Cube>",
+    variants: [{ ...english[1], offers: [offer(20)] }]
+  });
+  const result = await service.send({
+    type: "planBasket", items: [{ ean: english[1].ean, pack: 1, quantity: 1 }]
+  }, "https://www.zooplus.com/checkout/cart");
+  assert.equal(result.status, "available");
+  assert.equal(result.orders[0].shop.key, "com");
+  assert.equal(result.orders[0].currency, "EUR");
+  assert.equal(result.orders[0].shippingCurrency, "RON");
+  assert.equal(result.orders[0].shipping, 9.9);
+  assert.equal(result.total, 21.98);
+});
+
+test("cart UI shows a grouped delivery plan and discards stale plans on country changes", async () => {
+  const articles = [{ shopId: "207893.11", quantity: 2, type: "Standard" }];
+  const pending = [];
+  const ui = contentHarness((request) => {
+    if (request.type === "lookupCartItem") return Promise.resolve({ status: "ok", ean: english[1].ean, pack: 1 });
+    assert.equal(request.type, "planBasket");
+    return new Promise((resolve) => pending.push(resolve));
+  }, { shippingCountry: "nl" }, { cart: true, articles });
+  await new Promise(setImmediate);
+  const plan = (destination, key) => {
+    const shop = shops.shops.find((shop) => shop.key === key);
+    return { status: "available", destination, checkedOn: "2026-12-12", date: "2026-12-09",
+      total: 26.99, excluded: 24, failed: 1, orders: [
+        { shop, items: [0], links: [`https://www.${shop.domain}/shop/p/1`],
+          subtotal: 24, shipping: 2.99, currency: "EUR", total: 26.99,
+          source: `https://www.${shop.domain}/info/about/shippingcosts` }
+      ] };
+  };
+  pending[0](plan("nl", "nl"));
+  await new Promise(setImmediate);
+  const rows = ui.elements.find((element) => element.className === "rows");
+  assert.match(rows.children[0].children[0].children[0].textContent, /Items.*24[.,]00.*delivery.*2[.,]99/);
+  assert.equal(rows.children[0].children[2].children[0].textContent, "Item 1 × 2");
+  assert.match(ui.elements.find((element) => element.className === "pill-price").textContent, /26\.99/);
+  assert.match(ui.elements.find((element) => element.className === "foot").textContent, /1 shop lookups failed/);
+  ui.changeCountry("de");
+  assert.equal(ui.elements.find((element) => element.className === "best-link").hidden, true);
+  await new Promise(setImmediate);
+  assert.equal(rows.children.length, 0);
+  ui.changeCountry("fr");
+  await new Promise(setImmediate);
+  pending[1](plan("de", "de"));
+  await new Promise(setImmediate);
+  assert.equal(rows.children.length, 0);
+  pending[2](plan("fr", "fr"));
+  await new Promise(setImmediate);
+  assert.equal(rows.children[0].children[0].textContent, "France");
+});
+
+test("cart UI formats product and delivery amounts in their respective currencies", async () => {
+  const shop = shops.shops.find((item) => item.key === "com");
+  const ui = contentHarness(async (request) => request.type === "lookupCartItem" ?
+    { status: "ok", ean: english[1].ean, pack: 1 } : {
+      status: "available", destination: "ro", checkedOn: "2026-12-12", date: "2026-12-09",
+      total: 22.58, orders: [{
+        shop, items: [0], links: ["https://www.zooplus.com/shop/p/1"],
+        subtotal: 20, currency: "EUR", shipping: 12.9, shippingCurrency: "RON",
+        total: 22.58, source: "https://www.zooplus.com/info/about/shippingcosts"
+      }]
+    }, { shippingCountry: "ro" }, {
+      cart: true, articles: [{ shopId: "207893.11", quantity: 1, type: "Standard" }]
+    });
+  for (let i = 0; i < 10; i++) await new Promise(setImmediate);
+  const rows = ui.elements.find((element) => element.className === "rows");
+  const detail = rows.children[0].children[0].children[0].textContent;
+  assert.match(detail, /€20\.00/);
+  assert.match(detail, /RON/);
+  assert.match(detail, /12\.90/);
+});
+
+test("cart UI does not display incomplete or failed shopping plans as a lowest total", async () => {
+  for (const result of [{ status: "not_found" }, { status: "no_plan" }, { status: "too_complex" },
+    { status: "error", message: "Exchange rates unavailable" }]) {
+    const ui = contentHarness(async (request) => request.type === "lookupCartItem" ?
+      { status: "ok", ean: english[1].ean, pack: 1 } : result,
+    { shippingCountry: "nl" }, { cart: true, articles: [{ shopId: "207893.11", quantity: 1, type: "Standard" }] });
+    await new Promise(setImmediate);
+    assert.equal(ui.elements.find((element) => element.className === "best-link").hidden, true);
+    assert.equal(ui.elements.find((element) => element.className === "rows").children.length, 0);
+    assert.ok(ui.elements.find((element) => element.className === "foot").textContent);
+  }
 });

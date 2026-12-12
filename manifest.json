@@ -75,7 +75,7 @@
         "https://www.zooplus.ch/fr/shop/*",
         "https://www.zooplus.co.uk/shop/*"
       ],
-      "js": ["src/lib/shops.js", "src/lib/parser.js", "src/content/content.js"]
+      "js": ["src/lib/shops.js", "src/lib/parser.js", "src/lib/shipping.js", "src/content/content.js"]
     },
     {
       "matches": [
@@ -106,7 +106,7 @@
         "https://www.zooplus.ch/fr/checkout/cart*",
         "https://www.zooplus.co.uk/checkout/cart*"
       ],
-      "js": ["src/lib/shops.js", "src/lib/parser.js", "src/content/content.js"]
+      "js": ["src/lib/shops.js", "src/lib/parser.js", "src/lib/shipping.js", "src/content/content.js"]
     }
   ]
 }
