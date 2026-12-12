@@ -74,7 +74,7 @@
         const maximum = Math.min(tariff.maximum, subtotals[i] + remaining[depth][i]);
         const fees = tariff.tiers.filter(([from], tier) =>
           from <= maximum && (tariff.tiers[tier + 1]?.[0] ?? Infinity) > Math.max(subtotals[i], tariff.minimum)
-        ).map(([, fee]) => fee).filter((fee) => fee !== null);
+        ).map(([, fee]) => fee);
         const rate = rates[tariff.currency];
         const fee = maximum < tariff.minimum || !Number.isFinite(rate) || rate <= 0 ?
           Infinity : Math.min(...fees) / 100 / rate;
