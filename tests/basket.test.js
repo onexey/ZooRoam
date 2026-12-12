@@ -114,6 +114,27 @@ test("plans honor partial availability, order limits and zero-priced lines", asy
   assert.equal(missingCurrency.total, 13);
 });
 
+test("Romanian international shipping converts EUR subtotals to RON before applying fees", async () => {
+  const com = entry("com", [20]);
+  com.tariff = shipping.tariff(com.shop, "ro");
+  const rates = { EUR: 1, RON: 5 };
+  const result = await optimize(items(1), [com], rates);
+  assert.equal(result.status, "available");
+  assert.equal(result.total, 21.98);
+  assert.equal(result.orders[0].subtotal, 20);
+  assert.equal(result.orders[0].currency, "EUR");
+  assert.equal(result.orders[0].shipping, 9.9);
+  assert.equal(result.orders[0].shippingCurrency, "RON");
+
+  for (const [price, expectedFee] of [[9.79, null], [9.8, 12.9], [19.8, 9.9], [39.8, 0]]) {
+    const priced = entry("com", [price]);
+    priced.tariff = com.tariff;
+    const plan = await optimize(items(1), [priced], rates);
+    if (expectedFee === null) assert.equal(plan.status, "no_plan");
+    else assert.equal(plan.orders[0].shipping, expectedFee);
+  }
+});
+
 test("France-to-Belgium delivery uses the assumed fee below the free-shipping threshold", async () => {
   const gap = entry("fr", [30, 30], { minimum: 9, fee: 3.99 });
   gap.tariff = shipping.tariff(gap.shop, "be");

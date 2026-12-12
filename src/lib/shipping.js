@@ -64,7 +64,9 @@
   function tariff(shop, destination) {
     country(destination);
     let data;
-    if (shop.key === "com" && international[destination]) {
+    if (shop.key === "com" && destination === "ro") {
+      data = ["RON", 49, [[49, 12.90], [99, 9.90], [199, 0]]];
+    } else if (shop.key === "com" && international[destination]) {
       const [fee, freeFrom] = international[destination];
       data = ["EUR", 19, [[19, fee], ...(freeFrom ? [[freeFrom, 0]] : [])]];
     } else if (shop.key.replace(/^ch-(de|fr)$/, "ch") === destination) {

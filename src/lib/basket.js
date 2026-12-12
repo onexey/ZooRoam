@@ -1,10 +1,17 @@
 (() => {
   async function optimize(items, shops, rates) {
+    const priceCurrencies = shops.map((entry) =>
+      entry.prices.find((price) => price?.status === "available")?.currency ?? entry.tariff.currency
+    );
+    const toShippingCurrency = (cents, shopIndex) => Math.round(
+      cents * rates[shops[shopIndex].tariff.currency] / rates[priceCurrencies[shopIndex]]
+    );
     const choices = items.map((item, index) => shops.flatMap((entry, shopIndex) => {
       const price = entry.prices[index];
       if (price?.status !== "available") return [];
-      if (!Number.isFinite(price.value) || price.value < 0 || price.currency !== entry.tariff.currency ||
-          !Number.isFinite(rates[price.currency]) || rates[price.currency] <= 0) {
+      if (!Number.isFinite(price.value) || price.value < 0 || price.currency !== priceCurrencies[shopIndex] ||
+          !Number.isFinite(rates[price.currency]) || rates[price.currency] <= 0 ||
+          !Number.isFinite(rates[entry.tariff.currency]) || rates[entry.tariff.currency] <= 0) {
         throw new Error("Invalid basket price or currency rate");
       }
       const cents = Math.round(price.value * 100) * item.quantity;
@@ -33,15 +40,18 @@
       for (let i = 0; i < shops.length; i++) {
         if (!assigned[i].length) continue;
         const entry = shops[i];
-        const shipping = ZooRoamShipping.cost(entry.tariff, subtotals[i]);
+        const shipping = ZooRoamShipping.cost(entry.tariff, toShippingCurrency(subtotals[i], i));
         if (shipping === null) return;
         const indices = [...assigned[i]].sort((a, b) => a - b);
-        const value = (subtotals[i] + shipping) / 100 / rates[entry.tariff.currency];
+        const subtotalEUR = subtotals[i] / 100 / rates[priceCurrencies[i]];
+        const shippingEUR = shipping / 100 / rates[entry.tariff.currency];
+        const value = subtotalEUR + shippingEUR;
         total += value;
         orders.push({
           shop: entry.shop, items: indices,
           subtotal: subtotals[i] / 100, shipping: shipping / 100,
-          currency: entry.tariff.currency, total: value, source: entry.tariff.source,
+          currency: priceCurrencies[i], shippingCurrency: entry.tariff.currency,
+          total: value, source: entry.tariff.source,
           links: indices.map((index) => entry.prices[index].url)
         });
       }
@@ -71,9 +81,10 @@
       // Remaining lines may unlock lower delivery tiers; today's fee is not a safe lower bound.
       for (let i = 0; i < shops.length; i++) {
         const tariff = shops[i].tariff;
-        const maximum = Math.min(tariff.maximum, subtotals[i] + remaining[depth][i]);
+        const currentSubtotal = toShippingCurrency(subtotals[i], i);
+        const maximum = Math.min(tariff.maximum, toShippingCurrency(subtotals[i] + remaining[depth][i], i));
         const fees = tariff.tiers.filter(([from], tier) =>
-          from <= maximum && (tariff.tiers[tier + 1]?.[0] ?? Infinity) > Math.max(subtotals[i], tariff.minimum)
+          from <= maximum && (tariff.tiers[tier + 1]?.[0] ?? Infinity) > Math.max(currentSubtotal, tariff.minimum)
         ).map(([, fee]) => fee);
         const rate = rates[tariff.currency];
         const fee = maximum < tariff.minimum || !Number.isFinite(rate) || rate <= 0 ?
@@ -94,7 +105,7 @@
         const i = choice.shopIndex;
         const next = subtotals[i] + choice.cents;
         if (!Number.isSafeInteger(next)) throw new Error("Invalid basket total");
-        if (next > shops[i].tariff.maximum) continue;
+        if (toShippingCurrency(next, i) > shops[i].tariff.maximum) continue;
         subtotals[i] = next;
         assigned[i].push(order[depth].index);
         await search(depth + 1, subtotalEUR + choice.eur);

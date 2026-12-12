@@ -371,7 +371,10 @@
         name.textContent = order.shop.name;
         const detail = document.createElement("small");
         const native = new Intl.NumberFormat(order.shop.locale, { style: "currency", currency: order.currency });
-        detail.textContent = `Items ${native.format(order.subtotal)} + delivery ${native.format(order.shipping)}`;
+        const shipping = new Intl.NumberFormat(order.shop.locale, {
+          style: "currency", currency: order.shippingCurrency ?? order.currency
+        });
+        detail.textContent = `Items ${native.format(order.subtotal)} + delivery ${shipping.format(order.shipping)}`;
         name.append(detail);
         const price = document.createElement("span");
         price.className = "price";

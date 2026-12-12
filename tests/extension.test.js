@@ -798,7 +798,7 @@ test("shopping plans use partial shop matches, quantities and delivery, not per-
   } }).send(request, sender);
   assert.equal(split.status, "available");
   assert.equal(split.orders.length, 2);
-  assert.equal(split.total, 65.99);
+  assert.ok(Math.abs(split.total - 65.99) < 1e-9);
   assert.equal(split.orders.find((order) => order.shop.key === "nl").subtotal, 40);
   assert.equal(split.orders.find((order) => order.shop.key === "com").shipping, 5.99);
 });
@@ -831,14 +831,33 @@ test("basket plans refresh cached prices and ignore disabled shops", async () =>
   const sender = "https://www.zooplus.com/checkout/cart";
   const request = { type: "planBasket", items: [{ ean: english[1].ean, pack: 1, quantity: 1 }] };
   const first = await service.send(request, sender);
-  assert.equal(first.total, 22.99);
+  assert.ok(Math.abs(first.total - 22.99) < 1e-9);
   assert.equal(first.orders.length, 1);
   assert.equal(first.orders[0].shop.key, "de");
   variants[0].offers[0] = offer(40);
-  assert.equal((await service.send(request, sender)).total, 22.99);
+  assert.ok(Math.abs((await service.send(request, sender)).total - 22.99) < 1e-9);
   assert.equal((await service.send({ ...request, refresh: true }, sender)).total, 40);
   assert.equal((await service.send(request, sender)).total, 40);
   assert.ok(service.calls.filter((url) => !url.includes("ecb")).every((url) => new URL(url).hostname === "www.zooplus.de"));
+});
+
+test("international Romanian plans combine EUR product prices with RON delivery", async () => {
+  const settings = { shippingCountry: "ro",
+    disabledDomains: shops.shops.filter((shop) => shop.key !== "com").map((shop) => shop.domain) };
+  const service = worker({
+    settings,
+    xml: "<Cube time='2026-12-09'><Cube currency='RON' rate='5.0'/></Cube>",
+    variants: [{ ...english[1], offers: [offer(20)] }]
+  });
+  const result = await service.send({
+    type: "planBasket", items: [{ ean: english[1].ean, pack: 1, quantity: 1 }]
+  }, "https://www.zooplus.com/checkout/cart");
+  assert.equal(result.status, "available");
+  assert.equal(result.orders[0].shop.key, "com");
+  assert.equal(result.orders[0].currency, "EUR");
+  assert.equal(result.orders[0].shippingCurrency, "RON");
+  assert.equal(result.orders[0].shipping, 9.9);
+  assert.equal(result.total, 21.98);
 });
 
 test("cart UI shows a grouped delivery plan and discards stale plans on country changes", async () => {
@@ -878,6 +897,27 @@ test("cart UI shows a grouped delivery plan and discards stale plans on country 
   pending[2](plan("fr", "fr"));
   await new Promise(setImmediate);
   assert.equal(rows.children[0].children[0].textContent, "France");
+});
+
+test("cart UI formats product and delivery amounts in their respective currencies", async () => {
+  const shop = shops.shops.find((item) => item.key === "com");
+  const ui = contentHarness(async (request) => request.type === "lookupCartItem" ?
+    { status: "ok", ean: english[1].ean, pack: 1 } : {
+      status: "available", destination: "ro", checkedOn: "2026-12-12", date: "2026-12-09",
+      total: 22.58, orders: [{
+        shop, items: [0], links: ["https://www.zooplus.com/shop/p/1"],
+        subtotal: 20, currency: "EUR", shipping: 12.9, shippingCurrency: "RON",
+        total: 22.58, source: "https://www.zooplus.com/info/about/shippingcosts"
+      }]
+    }, { shippingCountry: "ro" }, {
+      cart: true, articles: [{ shopId: "207893.11", quantity: 1, type: "Standard" }]
+    });
+  for (let i = 0; i < 10; i++) await new Promise(setImmediate);
+  const rows = ui.elements.find((element) => element.className === "rows");
+  const detail = rows.children[0].children[0].children[0].textContent;
+  assert.match(detail, /€20\.00/);
+  assert.match(detail, /RON/);
+  assert.match(detail, /12\.90/);
 });
 
 test("cart UI does not display incomplete or failed shopping plans as a lowest total", async () => {
