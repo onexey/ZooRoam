@@ -7,20 +7,24 @@ Use the text below for the Developer Dashboard. Review it against the current ex
 **Category:** Shopping  
 **Language:** English
 
+**Short description:**
+
+> Compare zooplus prices and find the lowest basket total, including delivery.
+
 **Detailed description:**
 
 > ZooRoam compares matching product prices across zooplus and zoohit country shops, so you can find a better price for your pet supplies.
 >
-> On a supported product page, ZooRoam automatically looks for the selected variant in each enabled shop. It matches product EAN and pack count, shows the lowest price found so far, and links to the product. Expand the panel to compare all results. Choose which countries to include in Settings.
+> On supported product pages, ZooRoam looks for the selected variant across shops and matches by product EAN and pack count. See the lowest item price found and links to matching products; product comparisons do not include delivery. Choose shops manually in Settings, or choose a shipping country and turn on delivery-only mode to automatically select shops with a verified delivery route there.
 >
-> On a supported cart page, choose your shipping country in Settings to find the lowest estimated shopping plan across enabled shops with verified delivery tariffs. The plan groups items into orders and includes standard delivery, minimum orders and free-shipping thresholds. It links to matching products but does not transfer your basket. Only standard basket items are supported.
+> On supported cart pages, choose your shipping country to compare complete shopping plans across shops with verified delivery rates. ZooRoam assigns each basket line, with its full quantity, to a shop and estimates the lowest combined item and standard-delivery cost. Plans account for minimum orders, shipping tiers and free-delivery thresholds, and link to matching products. Your basket is not transferred. Only standard basket items are supported.
 >
-> Product prices exclude delivery. Basket delivery estimates use hard-coded published rates and exclude weight, postcode surcharges, customs and conditional discounts. Currency conversions use European Central Bank reference rates. Availability, delivery destinations, and prices can change; check the final price and delivery options at checkout.
+> Basket delivery estimates use published rates packaged with the extension. Unknown delivery routes are excluded. Weight and postcode surcharges, customs, and conditional discounts are not included. Currency conversions use European Central Bank reference rates. Availability, delivery destinations, prices, and final shipping charges may change; confirm your order total at checkout.
 >
-> ZooRoam reads product and cart information to perform comparisons, requests matching products from enabled shops, and saves country preferences and a temporary price cache locally. See the privacy policy for details.
+> ZooRoam reads product and cart information to perform comparisons, requests matching products from the selected shops, and stores your shop selections, shipping country, and delivery-only preference locally. A temporary price cache helps avoid repeated requests. See the privacy policy for details.
 
 **Store icon:** `icons/icon128.png`  
-**Screenshots:** Upload one or more images from `screenshots/`. They are 1280×800 pixels.
+**Screenshots:** Upload `screenshots/01-collapsed.png`, `screenshots/02-comparison.png`, `screenshots/03-basket-plan.png`, and `screenshots/04-settings.png`. They are 1280×800 pixels. Capture the actual settings page when updating its screenshot.
 
 **Homepage URL:**
 
@@ -38,11 +42,11 @@ https://github.com/onexey/ZooRoam/issues
 
 **Single purpose:**
 
-> Compare matching zooplus product and basket item prices across selected country shops.
+> Compare matching zooplus product prices and complete basket totals, including estimated delivery, across selected country shops.
 
 **Storage permission justification:**
 
-> ZooRoam stores the user's country selections locally and temporarily caches product matches and prices in session storage to avoid repeating comparison requests.
+> ZooRoam stores enabled shops, the shipping country, and the delivery-only preference locally. It temporarily caches product matches and prices in session storage to avoid repeating comparison requests.
 
 **Host permission justification:**
 
@@ -64,12 +68,15 @@ Choose the intended visibility and regions in the Distribution tab. For a public
 
 Reviewer test instructions, if useful:
 
-> Open a product page on a supported zooplus shop and select a variant. ZooRoam appears at the bottom right and compares enabled shops. Expand the panel to see results and use Settings to change enabled countries. Add standard items to the shop's basket and open its cart page to compare basket subtotals. Matching products, prices, and availability depend on the shop.
+> Open a product page on a supported zooplus shop and select a variant. ZooRoam appears at the bottom right and compares enabled shops. Expand the panel to see results and use Settings to change enabled countries. Add standard items to the shop's basket and open its cart page to compare plans with estimated product and delivery costs. Matching products, prices, availability and delivery estimates depend on the shops.
+
+> To test delivery filtering, open Settings, select a shipping country, and enable “Only compare shops with verified delivery to my shipping country.” The shop list should gray out and automatically show shops with verified routes. Product comparisons should query only those shops. Turn the option off to restore manual shop selection. On the cart page, verify that the plan includes estimated shipping with item prices. The basket is not transferred.
 
 ## Before submitting
 
 1. Review the privacy policy and dashboard answers, and publish the policy at the URL above.
 2. Address Google's [prominent disclosure and consent requirements](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq). ZooRoam currently starts reading product or cart data automatically and does not provide an in-extension consent step; the text in this document does not implement one.
 3. Test the unpacked extension in Chrome on real product and cart pages, including country settings. Confirm the screenshots still match the extension.
-4. Register and set up the developer account, including the one-time registration fee, verified contact email, and 2-step verification. Upload the initial ZIP and complete the dashboard's listing, privacy, and distribution tabs. Google reviews the submission.
-5. To automate later releases, configure the GitHub secrets and Chrome Web Store API as described in the [README](README.md#chrome-web-store-setup). The API cannot create the first item.
+4. Register and set up the developer account, including the one-time registration fee, verified contact email, and 2-step verification. Upload the initial ZIP and complete the dashboard's listing, privacy, and distribution tabs.
+5. Update the detailed description and screenshots in the Chrome Web Store Developer Dashboard; package releases do not update listing content. Review the listing, privacy, and distribution tabs and submit the changes for Google's review.
+6. To automate later releases, configure the GitHub secrets and Chrome Web Store API as described in the [README](README.md#chrome-web-store-setup). The API cannot create the first item.
