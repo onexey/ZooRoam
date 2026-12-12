@@ -24,7 +24,7 @@ Use the text below for the Developer Dashboard. Review it against the current ex
 > ZooRoam reads product and cart information to perform comparisons, requests matching products from the selected shops, and stores your shop selections, shipping country, and delivery-only preference locally. A temporary price cache helps avoid repeated requests. See the privacy policy for details.
 
 **Store icon:** `icons/icon128.png`  
-**Screenshots:** Upload `screenshots/01-collapsed.png`, `screenshots/02-comparison.png`, and the updated `screenshots/03-settings.png`. They are 1280×800 pixels. Regenerate the settings image after changing its controls with `swift scripts/render-settings-screenshot.swift`.
+**Screenshots:** Upload `screenshots/01-collapsed.png`, `screenshots/02-comparison.png`, and `screenshots/03-settings.png`. They are 1280×800 pixels. Capture the actual settings page when updating its screenshot.
 
 **Homepage URL:**
 
