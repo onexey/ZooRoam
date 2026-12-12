@@ -18,7 +18,7 @@
   // Amounts are in the tariff's native currency, not converted EUR.
   // Each tier is [inclusive lower order value, standard home-delivery fee].
   // Sources: https://www.<shop domain>/info/about/shippingcosts
-  // Poland redirects to /info/about/shipping. Hungary's published fees could not be verified.
+  // Poland redirects to /info/about/shipping.
   const domestic = {
     at: ["EUR", 12, [[12, 2.99], [39, 0]], 1900],
     be: ["EUR", 15, [[15, 2.99], [29, 0.99], [49, 0]]],
@@ -32,6 +32,7 @@
     de: ["EUR", 12, [[12, 2.99], [39, 0]], 1900],
     gr: ["EUR", 29, [[29, 5.99], [49, 3.99], [79, 0]]],
     ie: ["EUR", 19, [[19, 4.99], [49, 0]]],
+    hu: ["HUF", 3990, [[3990, 1490], [10490, 890], [16991, 0]]],
     it: ["EUR", 9, [[9, 4.99], [29, 2.99], [49.01, 0]]],
     nl: ["EUR", 9, [[9, 4.99], [19, 2.99], [29.01, 0]]],
     no: ["NOK", 299, [[299, 99], [599, 0]]],

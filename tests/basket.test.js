@@ -39,6 +39,18 @@ test("delivery tiers use native order subtotals and verified destination routes"
   assert.throws(() => shipping.country("com"), /Invalid shipping country/);
 });
 
+test("Hungarian domestic delivery uses standard home-delivery fees in HUF", () => {
+  const hu = shops.find((shop) => shop.key === "hu");
+  const tariff = shipping.tariff(hu, "hu");
+  assert.equal(tariff.currency, "HUF");
+  assert.equal(shipping.cost(tariff, 398999), null);
+  assert.equal(shipping.cost(tariff, 399000), 149000);
+  assert.equal(shipping.cost(tariff, 1048999), 149000);
+  assert.equal(shipping.cost(tariff, 1049000), 89000);
+  assert.equal(shipping.cost(tariff, 1699000), 89000);
+  assert.equal(shipping.cost(tariff, 1699100), 0);
+});
+
 test("the Finnish shop uses a higher free-delivery threshold for the Baltic countries", () => {
   const fi = shops.find((shop) => shop.key === "fi");
   for (const destination of ["ee", "lv", "lt"]) {
