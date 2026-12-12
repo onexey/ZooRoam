@@ -6,7 +6,7 @@ ZooRoam compares prices across zooplus shops. This policy describes how the exte
 
 On supported zooplus product pages, ZooRoam reads the page URL and product information, including the selected variant, product identifier, EAN, pack size, availability, and price. On supported cart pages, it requests the current checkout state from the same zooplus shop and uses item identifiers, quantities, and item types to compare the basket. The checkout response may contain additional information; ZooRoam selects the fields needed for the comparison.
 
-ZooRoam stores your enabled-country preferences locally. It temporarily caches product identifiers, matching variants, prices, and links in Chrome's session storage to reduce repeat requests.
+ZooRoam stores your enabled-shop preferences and shipping country locally. The shipping country is used locally to calculate shopping plans with packaged delivery tariffs; it is not sent to shops or the ECB. It temporarily caches product identifiers, matching variants, prices, and links in Chrome's session storage to reduce repeat requests.
 
 ## Data sharing
 

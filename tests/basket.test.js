@@ -1,0 +1,137 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { shops } = require("../src/lib/shops.js");
+const shipping = require("../src/lib/shipping.js");
+const { optimize } = require("../src/lib/basket.js");
+
+const items = (count, quantity = 1) => Array.from({ length: count }, () => ({ quantity }));
+const entry = (key, values, { currency = "EUR", minimum = 0, fee = 0, freeFrom, maximum = Infinity } = {}) => ({
+  shop: shops.find((shop) => shop.key === key),
+  tariff: { currency, minimum: minimum * 100, maximum: maximum * 100,
+    tiers: [[minimum * 100, fee * 100], ...(freeFrom ? [[freeFrom * 100, 0]] : [])] },
+  prices: values.map((value) => value === null ? { status: "not_found" } :
+    { status: "available", value, currency, url: `https://www.${shops.find((shop) => shop.key === key).domain}/shop/p/1` })
+});
+
+test("delivery tiers use native order subtotals and verified destination routes", () => {
+  const nl = shops.find((shop) => shop.key === "nl");
+  const de = shops.find((shop) => shop.key === "de");
+  const com = shops.find((shop) => shop.key === "com");
+  const tariff = shipping.tariff(nl, "nl");
+  assert.equal(shipping.cost(tariff, 899), null);
+  assert.equal(shipping.cost(tariff, 900), 499);
+  assert.equal(shipping.cost(tariff, 1899), 499);
+  assert.equal(shipping.cost(tariff, 1900), 299);
+  assert.equal(shipping.cost(tariff, 2900), 299);
+  assert.equal(shipping.cost(tariff, 2901), 0);
+  assert.equal(shipping.tariff(de, "nl"), null);
+  assert.equal(shipping.tariff(com, "uk"), null);
+  assert.equal(shipping.cost(shipping.tariff(com, "nl"), 4899), 599);
+  assert.equal(shipping.cost(shipping.tariff(com, "nl"), 4900), 0);
+  assert.equal(shipping.cost(shipping.tariff(com, "dk"), 100000), 799);
+  assert.equal(shipping.cost(shipping.tariff(de, "de"), 190001), null);
+  assert.throws(() => shipping.country("com"), /Invalid shipping country/);
+});
+
+test("ten basket lines group into the cheapest batches including one delivery fee per shop", async () => {
+  const a = [10, 10, 10, 10, 10, 20, 20, 20, 20, 20];
+  const b = [20, 20, 20, 20, 20, 10, 10, 10, 10, 10];
+  const result = await optimize(items(10), [entry("de", a, { fee: 5 }), entry("fr", b, { fee: 5 })], { EUR: 1 });
+  assert.equal(result.total, 110);
+  assert.equal(result.orders.length, 2);
+  assert.deepEqual(result.orders[0].items, [0, 1, 2, 3, 4]);
+  assert.deepEqual(result.orders[1].items, [5, 6, 7, 8, 9]);
+  assert.ok(result.orders.every((order) => order.shipping === 5 && order.subtotal === 50));
+});
+
+test("moving a non-cheapest line can unlock free shipping and beat greedy item assignment", async () => {
+  const result = await optimize(items(2), [
+    entry("de", [5, 10], { fee: 10, freeFrom: 15 }),
+    entry("fr", [6, 2], { fee: 10, freeFrom: 8 })
+  ], { EUR: 1 });
+  assert.equal(result.total, 8);
+  assert.equal(result.orders.length, 1);
+  assert.equal(result.orders[0].shop.key, "fr");
+});
+
+test("native-currency minimums, quantity and free-shipping thresholds apply before EUR conversion", async () => {
+  const result = await optimize(items(2, 2), [
+    entry("cz", [125, 125], { currency: "CZK", minimum: 299, fee: 79, freeFrom: 500 }),
+    entry("de", [6, 6], { fee: 3 })
+  ], { EUR: 1, CZK: 25 });
+  assert.equal(result.total, 20);
+  assert.equal(result.orders[0].subtotal, 500);
+  assert.equal(result.orders[0].shipping, 0);
+  assert.deepEqual(result.orders[0].items, [0, 1]);
+});
+
+test("plans honor partial availability, order limits and zero-priced lines", async () => {
+  assert.equal((await optimize(items(2), [
+    entry("de", [5, null], { minimum: 10 }), entry("fr", [null, 5], { minimum: 10 })
+  ], { EUR: 1 })).status, "no_plan");
+  assert.equal((await optimize(items(2), [entry("de", [5, null])], { EUR: 1 })).status, "not_found");
+  const split = await optimize(items(2), [entry("de", [10, 10], { maximum: 10 }), entry("fr", [10, 10])], { EUR: 1 });
+  assert.equal(split.total, 20);
+  assert.equal(split.orders.length, 1);
+  assert.equal(split.orders[0].shop.key, "fr");
+  const limited = await optimize(items(2), [
+    entry("de", [10, 10], { maximum: 10 }), entry("fr", [10, 10], { maximum: 10 })
+  ], { EUR: 1 });
+  assert.equal(limited.total, 20);
+  assert.equal(limited.orders.length, 2);
+  const free = await optimize(items(2), [entry("de", [0, 0], { fee: 3 })], { EUR: 1 });
+  assert.equal(free.total, 3);
+  assert.deepEqual(free.orders[0].items, [0, 1]);
+  await assert.rejects(optimize(items(1), [entry("cz", [100], { currency: "CZK" })], { EUR: 1 }), /currency rate/);
+  const missingCurrency = await optimize(items(1), [
+    entry("cz", [null], { currency: "CZK" }), entry("de", [10], { fee: 3 })
+  ], { EUR: 1 });
+  assert.equal(missingCurrency.total, 13);
+});
+
+test("large equal-price baskets keep one order without enumerating every partition", async () => {
+  const result = await optimize(items(50), [
+    entry("de", Array(50).fill(1), { fee: 5, freeFrom: 100 }),
+    entry("fr", Array(50).fill(1), { fee: 5, freeFrom: 100 })
+  ], { EUR: 1 });
+  assert.equal(result.total, 55);
+  assert.equal(result.orders.length, 1);
+  assert.equal(result.orders[0].items.length, 50);
+});
+
+test("exact optimizer agrees with exhaustive assignments for varied tiers and missing items", async () => {
+  let seed = 1234;
+  const random = (max) => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed % max; };
+  for (let trial = 0; trial < 50; trial++) {
+    const basket = items(5);
+    const entries = ["de", "fr", "nl"].map((key) => entry(key,
+      basket.map(() => random(5) === 0 ? null : random(15) + 1),
+      { minimum: 5, fee: random(5), freeFrom: random(20) + 10 }));
+    let expected = Infinity;
+    const assignment = [];
+    function enumerate(index) {
+      if (index < basket.length) {
+        for (let shop = 0; shop < entries.length; shop++) {
+          if (entries[shop].prices[index].status !== "available") continue;
+          assignment[index] = shop;
+          enumerate(index + 1);
+        }
+        return;
+      }
+      let total = 0;
+      for (let shop = 0; shop < entries.length; shop++) {
+        const indices = assignment.flatMap((chosen, i) => chosen === shop ? [i] : []);
+        if (!indices.length) continue;
+        const subtotal = indices.reduce((sum, i) => sum + entries[shop].prices[i].value * 100, 0);
+        const fee = shipping.cost(entries[shop].tariff, subtotal);
+        if (fee === null) return;
+        total += (subtotal + fee) / 100;
+      }
+      expected = Math.min(expected, total);
+    }
+    enumerate(0);
+    const actual = await optimize(basket, entries, { EUR: 1 });
+    if (expected === Infinity) assert.ok(["not_found", "no_plan"].includes(actual.status));
+    else assert.ok(Math.abs(actual.total - expected) < 1e-9, `trial ${trial}: ${actual.total} != ${expected}`);
+  }
+});

@@ -1,4 +1,4 @@
-importScripts("../lib/shops.js", "../lib/parser.js");
+importScripts("../lib/shops.js", "../lib/parser.js", "../lib/shipping.js", "../lib/basket.js");
 
 const cachePrefix = "zooroam-cache:";
 const cacheLifetime = 10 * 60 * 1000;
@@ -191,6 +191,45 @@ async function lookupBasket(shop, items, refresh) {
   return { status: "available", value, currency, label, url: links[0], links };
 }
 
+async function planBasket(items, refresh) {
+  const settings = await chrome.storage.local.get(["disabledDomains", "shippingCountry"]);
+  const destination = ZooRoamShipping.country(settings.shippingCountry);
+  if (!destination) return { status: "country_required" };
+  const disabled = ZooRoamShops.disabledDomains(settings.disabledDomains);
+  const enabled = ZooRoamShops.shops.filter((shop) => !disabled.has(shop.domain));
+  const entries = enabled.flatMap((shop) => {
+    const tariff = ZooRoamShipping.tariff(shop, destination);
+    return tariff ? [{ shop, tariff }] : [];
+  });
+  if (!entries.length) return { status: "no_routes" };
+  const rates = await getRates(refresh);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, entries.length) }, async () => {
+    while (next < entries.length) {
+      const entry = entries[next++];
+      entry.prices = [];
+      const prices = new Map();
+      for (const item of items) {
+        try {
+          const key = `${item.ean}:${item.pack}`;
+          const price = prices.get(key) ?? await lookupVariant(entry.shop, item.ean, item.pack, refresh);
+          prices.set(key, price);
+          entry.prices.push(price);
+        } catch (error) {
+          console.error("ZooRoam basket item lookup failed:", error);
+          entry.prices.push({ status: "error" });
+        }
+      }
+    }
+  }));
+  const result = await ZooRoamBasket.optimize(items, entries, rates.rates);
+  return {
+    ...result, destination, date: rates.date, checkedOn: ZooRoamShipping.checkedOn,
+    excluded: enabled.length - entries.length,
+    failed: entries.filter((entry) => entry.prices.some((price) => price.status === "error")).length
+  };
+}
+
 let rateCache;
 let ratesInFlight;
 async function getRates(refresh) {
@@ -223,7 +262,7 @@ async function fetchRates(refresh) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (!["lookupVariant", "lookupCartItem", "lookupBasket", "rememberVariant", "getRates", "openSettings"].includes(message?.type)) return;
+  if (!["lookupVariant", "lookupCartItem", "lookupBasket", "planBasket", "rememberVariant", "getRates", "openSettings"].includes(message?.type)) return;
   let senderUrl;
   try {
     senderUrl = new URL(sender.url);
@@ -286,6 +325,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const target = ZooRoamShops.shops.find((shop) => shop.key === message.target);
   const validItem = (item) => typeof item?.ean === "string" && /^\d{8,14}$/.test(item.ean) &&
     Number.isSafeInteger(item.pack) && item.pack > 0;
+  if (message.type === "planBasket") {
+    if (!ZooRoamShops.shopForCartUrl(senderUrl) || !Array.isArray(message.items) || !message.items.length ||
+        !message.items.every((item) => validItem(item) && Number.isSafeInteger(item.quantity) && item.quantity > 0)) {
+      sendResponse({ status: "error", message: "Invalid basket request" });
+      return;
+    }
+    planBasket(message.items, refresh).then(sendResponse).catch((error) => {
+      console.error("ZooRoam basket plan failed:", error);
+      sendResponse({ status: "error", message: "Could not calculate the shopping plan. Check prices and exchange rates, then try Refresh." });
+    });
+    return true;
+  }
   const basket = message.type === "lookupBasket";
   if (!target || (basket ?
     !ZooRoamShops.shopForCartUrl(senderUrl) || !Array.isArray(message.items) || !message.items.length ||

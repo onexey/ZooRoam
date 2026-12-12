@@ -8,11 +8,13 @@ A Chrome extension that automatically compares the active product variant across
 2. Select this directory.
 3. Open a product page. The collapsed pill shows the lowest price found so far; select **Expand** for the full comparison.
 
-Use **Settings** in the comparison panel (or the extension's options page) to select countries. All shops are enabled by default; disabled shops are not included in comparisons.
+Use **Settings** in the comparison panel (or the extension's options page) to select shops and your shipping country. All shops are enabled by default; disabled shops are not included in comparisons.
 
-On the cart page, ZooRoam compares item subtotals for the complete basket and links to matching products. It does not transfer the basket. Delivery costs are unknown; check delivery, quantities and final prices at checkout. Only standard basket items are supported.
+On the cart page, select your shipping country to find the lowest estimated total across one or more shops, including standard home delivery. Each basket line's full quantity stays in one shop. The plan accounts for minimum orders, delivery tiers and free-shipping thresholds; shops missing an item can still supply other lines. Without a shipping country, only whole-basket item subtotals are compared. ZooRoam links to products but does not transfer the basket. Only standard basket items are supported.
 
-Prices are the lowest available listed item prices in each shop's currency, including zooplus's click-to-apply discounts. Euro estimates use [ECB reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html); actual conversion costs, shipping and conditional discounts are not included. Availability, delivery destinations and prices can change. Comparisons contact enabled shops as needed. The extension relies on zooplus's undocumented suggestion API and product-page data, which may change.
+Delivery tariffs were checked on **12 December 2026** and are hard-coded in `src/lib/shipping.js`, with links to each shop's published rates. Only verified shop-to-country routes are considered; unknown routes are not assumed to be free or deliverable. Hungarian domestic fees could not be verified. Estimates exclude weight and postcode surcharges, customs and conditional discounts. Check delivery, stock, quantities and final totals at checkout. Very complex baskets may require a smaller basket to calculate an exact plan.
+
+Prices are the lowest available listed item prices in each shop's currency, including zooplus's click-to-apply discounts. Euro estimates use [ECB reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html); actual conversion costs and conditional discounts are not included. Product comparisons exclude shipping. Availability, delivery destinations and prices can change. Comparisons contact enabled shops as needed. The extension relies on zooplus's undocumented suggestion API and product-page data, which may change.
 
 Prices are shared between product and basket comparisons for up to 10 minutes, or until all zooplus tabs are closed. Displayed prices do not update automatically; Refresh reuses any unexpired prices.
 

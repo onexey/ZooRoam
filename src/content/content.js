@@ -113,6 +113,7 @@
   let ratesFailed = false;
   let sourceKey;
   let disabled;
+  let shippingCountry = "";
   let settingsVersion = 0;
   let cartReadId = 0;
   let refreshReadId;
@@ -137,7 +138,7 @@
       missingRate ? "A currency rate is unavailable; prices are not ranked." :
       rates ? `EUR estimates: ECB ${rates.date}.` : "Loading exchange rates...";
     foot.textContent += cartMode ?
-      " Item subtotal only; delivery is unknown, discounts excluded. Check stock and quantity at checkout. Basket is not transferred." :
+      " Set your shipping country in Settings for a plan including delivery. Item subtotal only; delivery is unknown, discounts excluded. Check stock and quantity at checkout. Basket is not transferred." :
       " Item prices only; shipping and conditional discounts excluded.";
     foot.textContent += " Prices cached up to 10 minutes.";
     const sorted = [...results];
@@ -255,6 +256,7 @@
 
   function compare(variant, refresh) {
     const current = ++generation;
+    pillCaption.textContent = cartMode ? "Lowest subtotal so far" : "Lowest so far";
     queue = [];
     rates = undefined;
     ratesFailed = false;
@@ -283,6 +285,101 @@
       { item, ean: variant.ean, pack: ZooRoamParser.packCount(variant.description), generation: current, refresh }
     );
     pump();
+  }
+
+  async function compareBasket(items, refresh) {
+    const current = ++generation;
+    queue = [];
+    rows.replaceChildren();
+    status.textContent = "Calculating shopping plan...";
+    showPillMessage("Calculating shopping plan...");
+    foot.textContent = "Comparing item assignments and standard delivery costs.";
+    try {
+      const result = await chrome.runtime.sendMessage({ type: "planBasket", items, refresh });
+      if (current !== generation) return;
+      if (result?.status === "error") throw new Error(result.message || "Basket plan failed");
+      const messages = {
+        country_required: "Select your shipping country in Settings.",
+        no_routes: "No enabled shops have verified delivery rates for this country.",
+        not_found: "Some basket items are unavailable on verified delivery routes.",
+        no_plan: "No complete plan meets the shops' minimum and maximum order values.",
+        too_complex: "This basket is too complex to calculate an exact plan. Try a smaller basket."
+      };
+      if (result?.status !== "available") {
+        if (!messages[result?.status]) throw new Error("Invalid basket plan");
+        status.textContent = messages[result.status];
+        showPillMessage("No shopping plan");
+        foot.textContent = messages[result.status];
+        if (result.failed) foot.textContent += ` ${result.failed} shop lookups failed; try Refresh.`;
+        return;
+      }
+      if (!Array.isArray(result.orders) || !result.orders.length || !Number.isFinite(result.total)) {
+        throw new Error("Invalid basket plan");
+      }
+      const covered = new Set();
+      for (const order of result.orders) {
+        if (!Array.isArray(order.items) || !order.items.length || !Array.isArray(order.links) ||
+            order.links.length !== order.items.length || order.links.some((url) =>
+              ZooRoamShops.shopForUrl(new URL(url))?.key !== order.shop.key
+            ) || order.items.some((index) => !Number.isSafeInteger(index) || !items[index] || covered.has(index))) {
+          throw new Error("Invalid shopping plan items");
+        }
+        order.items.forEach((index) => covered.add(index));
+      }
+      if (covered.size !== items.length) throw new Error("Incomplete shopping plan");
+      const country = ZooRoamShipping.countries.find((item) => item.key === result.destination);
+      status.textContent = `${result.orders.length} order${result.orders.length === 1 ? "" : "s"} to ${country.name}`;
+      pillCaption.textContent = "Lowest total estimate";
+      pillCaption.hidden = false;
+      pillMessage.hidden = true;
+      bestLink.hidden = false;
+      bestLink.href = result.orders[0].links[0];
+      bestLink.title = "Expand for all orders; basket is not transferred";
+      bestLink.setAttribute("aria-label", `Open first item; expand for the shopping plan. Estimated total ${euro.format(result.total)}`);
+      pillCountry.textContent = result.orders.length === 1 ? `${result.orders[0].shop.name} ·` : `${result.orders.length} shops ·`;
+      pillPrice.textContent = `≈ ${euro.format(result.total)}`;
+      foot.textContent = `Lowest estimate among verified routes. Delivery rates checked ${result.checkedOn}; ECB ${result.date}. Weight, postcode surcharges, customs and conditional discounts excluded. Confirm stock, quantities and final totals at checkout. Basket is not transferred. Prices cached up to 10 minutes.`;
+      if (result.excluded) foot.textContent += ` ${result.excluded} shops excluded: no verified route tariff.`;
+      if (result.failed) foot.textContent += ` ${result.failed} shop lookups failed; try Refresh.`;
+      for (const order of result.orders) {
+        const row = document.createElement("div");
+        row.className = "row basket best";
+        const name = document.createElement("span");
+        name.className = "name";
+        name.textContent = order.shop.name;
+        const detail = document.createElement("small");
+        const native = new Intl.NumberFormat(order.shop.locale, { style: "currency", currency: order.currency });
+        detail.textContent = `Items ${native.format(order.subtotal)} + delivery ${native.format(order.shipping)}`;
+        name.append(detail);
+        const price = document.createElement("span");
+        price.className = "price";
+        price.textContent = `≈ ${euro.format(order.total)}`;
+        const links = document.createElement("div");
+        links.className = "cart-links";
+        order.items.forEach((index, position) => {
+          const link = document.createElement("a");
+          link.href = order.links[position];
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = `Item ${index + 1} × ${items[index].quantity}`;
+          link.setAttribute("aria-label", `Buy item ${index + 1}, quantity ${items[index].quantity}, in ${order.shop.name}`);
+          links.append(link);
+        });
+        const source = document.createElement("a");
+        source.href = order.source;
+        source.target = "_blank";
+        source.rel = "noopener noreferrer";
+        source.textContent = "Delivery rates";
+        links.append(source);
+        row.append(name, price, links);
+        rows.append(row);
+      }
+    } catch (error) {
+      if (current === generation) {
+        cartError(error);
+        foot.textContent = error.message;
+      }
+    }
   }
 
   function cartError(error) {
@@ -372,7 +469,10 @@
         if (result?.status !== "ok") throw new Error("Could not resolve basket item");
         items.push({ ean: result.ean, pack: result.pack, quantity: article.quantity });
       }
-      if (current === generation) compare(items, refresh);
+      if (current === generation) {
+        if (shippingCountry) compareBasket(items, refresh);
+        else compare(items, refresh);
+      }
     } catch (error) {
       if (current === generation) cartError(error);
     }
@@ -441,9 +541,10 @@
 
   function loadSettings(refresh = false) {
     const version = ++settingsVersion;
-    chrome.storage.local.get("disabledDomains").then((values) => {
+    chrome.storage.local.get(["disabledDomains", "shippingCountry"]).then((values) => {
       if (version !== settingsVersion) return;
       disabled = ZooRoamShops.disabledDomains(values.disabledDomains);
+      shippingCountry = ZooRoamShipping.country(values.shippingCountry);
       update({ force: true, refresh });
     }).catch((error) => {
       if (version === settingsVersion) settingsError(error);
@@ -451,10 +552,22 @@
   }
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local" || !changes.disabledDomains) return;
+    if (area !== "local" || (!changes.disabledDomains && !changes.shippingCountry)) return;
+    if (!disabled) {
+      loadSettings();
+      return;
+    }
     settingsVersion++;
     try {
-      disabled = ZooRoamShops.disabledDomains(changes.disabledDomains.newValue);
+      if (changes.disabledDomains) disabled = ZooRoamShops.disabledDomains(changes.disabledDomains.newValue);
+      if (changes.shippingCountry) shippingCountry = ZooRoamShipping.country(changes.shippingCountry.newValue);
+      if (cartMode) {
+        generation++;
+        queue = [];
+        rows.replaceChildren();
+        status.textContent = "Updating settings...";
+        showPillMessage("Updating settings...");
+      }
       update({ force: true });
     } catch (error) {
       settingsError(error);

@@ -7,6 +7,7 @@ fieldset { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 
 legend { padding: 0 6px; font-weight: 650; }
 label { display: flex; align-items: center; gap: 9px; padding: 6px; cursor: pointer; }
 input { accent-color: #227344; width: 16px; height: 16px; }
+select { padding: 8px; border: 1px solid #dfe8e1; border-radius: 8px; font: inherit; max-width: 100%; }
 .actions { display: flex; align-items: center; gap: 12px; margin-top: 20px; }
 button { padding: 9px 14px; border: 0; border-radius: 8px; background: #227344; color: white; font: inherit; cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }

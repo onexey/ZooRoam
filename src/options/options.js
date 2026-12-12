@@ -3,9 +3,16 @@
   const countries = document.getElementById("countries");
   const save = document.getElementById("save");
   const status = document.getElementById("status");
+  const shippingCountry = document.getElementById("shipping-country");
   const inputs = new Map();
   let disabled;
 
+  for (const destination of [{ key: "", name: "Select your shipping country" }, ...ZooRoamShipping.countries]) {
+    const option = document.createElement("option");
+    option.value = destination.key;
+    option.textContent = destination.name;
+    shippingCountry.append(option);
+  }
   for (const shop of ZooRoamShops.shops) {
     if (inputs.has(shop.domain)) continue;
     const label = document.createElement("label");
@@ -18,11 +25,13 @@
     inputs.set(shop.domain, input);
   }
 
-  chrome.storage.local.get("disabledDomains").then((values) => {
+  chrome.storage.local.get(["disabledDomains", "shippingCountry"]).then((values) => {
     disabled = ZooRoamShops.disabledDomains(values.disabledDomains);
+    shippingCountry.value = ZooRoamShipping.country(values.shippingCountry);
     for (const [domain, input] of inputs) input.checked = !disabled.has(domain);
     countries.disabled = false;
     save.disabled = false;
+    shippingCountry.disabled = false;
     status.textContent = "";
   }).catch((error) => {
     console.error("ZooRoam country settings failed:", error);
@@ -37,13 +46,16 @@
     }
     save.disabled = true;
     countries.disabled = true;
+    shippingCountry.disabled = true;
     const next = new Set(disabled);
     for (const [domain, input] of inputs) {
       if (input.checked) next.delete(domain);
       else next.add(domain);
     }
     try {
-      await chrome.storage.local.set({ disabledDomains: Array.from(next) });
+      await chrome.storage.local.set({
+        disabledDomains: Array.from(next), shippingCountry: ZooRoamShipping.country(shippingCountry.value)
+      });
       disabled = next;
       status.textContent = "Settings saved.";
     } catch (error) {
@@ -52,6 +64,7 @@
     } finally {
       save.disabled = false;
       countries.disabled = false;
+      shippingCountry.disabled = false;
     }
   });
 })();

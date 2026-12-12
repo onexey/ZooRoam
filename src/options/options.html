@@ -6,6 +6,7 @@
   <title>ZooRoam settings</title>
   <link rel="stylesheet" href="options.css">
   <script src="../lib/shops.js" defer></script>
+  <script src="../lib/shipping.js" defer></script>
   <script src="options.js" defer></script>
 </head>
 <body>
@@ -13,6 +14,9 @@
     <h1>ZooRoam settings</h1>
     <p>Choose the shops to include in price comparisons.</p>
     <form id="settings">
+      <label for="shipping-country">Shipping country</label>
+      <select id="shipping-country" disabled></select>
+      <p>Basket plans include standard home-delivery estimates for verified routes. Weight, postcode surcharges, customs and conditional discounts are excluded; confirm at checkout.</p>
       <fieldset id="countries" disabled>
         <legend>Countries and shops</legend>
       </fieldset>
