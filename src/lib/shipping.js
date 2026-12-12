@@ -82,6 +82,8 @@
       data = ["EUR", 9, [[9, 3.99], [63, 0]]];
     } else if (shop.key === "it" && destination === "ch") {
       data = ["EUR", 9, [[9, 9.99]]];
+    } else if (shop.key === "si" && destination === "hr") {
+      data = ["EUR", 15, [[15, 9.99]]];
     } else if (shop.key === "fi" && ["ee", "lv", "lt"].includes(destination)) {
       data = ["EUR", 19, [[19, 4.99], [69, 0]]];
     } else if (shop.key.startsWith("ch-") && destination === "li") {

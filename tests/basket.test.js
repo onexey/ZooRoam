@@ -74,6 +74,14 @@ test("the Italian shop charges a flat delivery fee to Switzerland", () => {
   assert.equal(shipping.cost(shipping.tariff(it, "it"), 5000), 0);
 });
 
+test("the Slovenian shop charges a flat delivery fee to Croatia", () => {
+  const si = shops.find((shop) => shop.key === "si");
+  const tariff = shipping.tariff(si, "hr");
+  assert.equal(shipping.cost(tariff, 1499), null);
+  assert.equal(shipping.cost(tariff, 1500), 999);
+  assert.equal(shipping.cost(tariff, 10000), 999);
+});
+
 test("the German shop uses destination-specific shipping fees and order limits", () => {
   const de = shops.find((shop) => shop.key === "de");
   for (const [destination, fee, freeFrom] of [
