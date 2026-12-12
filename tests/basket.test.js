@@ -39,6 +39,25 @@ test("delivery tiers use native order subtotals and verified destination routes"
   assert.throws(() => shipping.country("com"), /Invalid shipping country/);
 });
 
+test("the German shop uses destination-specific shipping fees and order limits", () => {
+  const de = shops.find((shop) => shop.key === "de");
+  for (const [destination, fee, freeFrom] of [
+    ["de", 299, 3900], ["at", 499, 4900], ["lu", 299, 4900],
+    ["be", 799], ["ch", 1999], ["dk", 1299], ["ee", 1099], ["es", 599],
+    ["es-ib", 799], ["hr", 1099], ["it", 1099], ["li", 1299],
+    ["lt", 1099], ["lv", 1099], ["si", 599]
+  ]) {
+    const tariff = shipping.tariff(de, destination);
+    assert.equal(shipping.cost(tariff, 1199), null, destination);
+    assert.equal(shipping.cost(tariff, 1200), fee, destination);
+    assert.equal(shipping.cost(tariff, freeFrom ? freeFrom - 1 : 6300), fee, destination);
+    if (freeFrom) assert.equal(shipping.cost(tariff, freeFrom), 0, destination);
+  }
+  const austria = shipping.tariff(de, "at");
+  assert.equal(shipping.cost(austria, 190000), 0);
+  assert.equal(shipping.cost(austria, 190001), null);
+});
+
 test("ten basket lines group into the cheapest batches including one delivery fee per shop", async () => {
   const a = [10, 10, 10, 10, 10, 20, 20, 20, 20, 20];
   const b = [20, 20, 20, 20, 20, 10, 10, 10, 10, 10];

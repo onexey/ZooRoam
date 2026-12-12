@@ -3,6 +3,7 @@
   const countries = ZooRoamShops.shops.filter((shop) => !["com", "ch-fr"].includes(shop.key))
     .map((shop) => ({ key: shop.key === "ch-de" ? "ch" : shop.key, name: shop.name.replace(/ \([^)]*\)$/, "") }))
     .concat([
+      { key: "es-ib", name: "Balearic Islands (Spain)" },
       { key: "ee", name: "Estonia" }, { key: "lv", name: "Latvia" },
       { key: "lt", name: "Lithuania" }, { key: "lu", name: "Luxembourg" },
       { key: "li", name: "Liechtenstein" }, { key: "ni", name: "Northern Ireland" }
@@ -53,6 +54,12 @@
     nl: [5.99, 49], ni: [5.99, 59], pl: [4.99, 49], sk: [6.99, 69],
     si: [4.99, 49], es: [6.99, 69], se: [7.99], ch: [9.99]
   };
+  const germanInternational = {
+    at: [4.99, 49, 1900], be: [7.99], ch: [19.99], dk: [12.99],
+    ee: [10.99], es: [5.99], "es-ib": [7.99], hr: [10.99],
+    it: [10.99], li: [12.99], lt: [10.99], lu: [2.99, 49],
+    lv: [10.99], si: [5.99]
+  };
 
   function tariff(shop, destination) {
     country(destination);
@@ -62,6 +69,9 @@
       data = ["EUR", 19, [[19, fee], ...(freeFrom ? [[freeFrom, 0]] : [])]];
     } else if (shop.key.replace(/^ch-(de|fr)$/, "ch") === destination) {
       data = domestic[destination];
+    } else if (shop.key === "de" && germanInternational[destination]) {
+      const [fee, freeFrom, maximum] = germanInternational[destination];
+      data = ["EUR", 12, [[12, fee], ...(freeFrom ? [[freeFrom, 0]] : [])], maximum];
     } else if (shop.key === "nl" && destination === "be") {
       data = domestic.nl;
     } else if (shop.key === "fr" && destination === "be") {
