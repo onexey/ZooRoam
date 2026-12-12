@@ -114,6 +114,7 @@
   let sourceKey;
   let disabled;
   let shippingCountry = "";
+  let deliveryOnly = false;
   let settingsVersion = 0;
   let cartReadId = 0;
   let refreshReadId;
@@ -305,20 +306,34 @@
     }
   }
 
+  function comparisonShops() {
+    const enabled = ZooRoamShops.shops.filter((shop) => !disabled.has(shop.domain));
+    if (!enabled.length) return noComparison("No shops enabled", "Choose countries in Settings.");
+    if (!deliveryOnly) return enabled;
+    if (!shippingCountry) {
+      return noComparison("Shipping country needed", "Select your shipping country in Settings.");
+    }
+    const eligible = enabled.filter((shop) => ZooRoamShipping.tariff(shop, shippingCountry));
+    return eligible.length ? eligible :
+      noComparison("No delivery routes", "No enabled shops have verified delivery rates for this country.");
+  }
+
+  function noComparison(message, detail) {
+    status.textContent = `${message}.`;
+    showPillMessage(message);
+    rows.replaceChildren();
+    foot.textContent = detail;
+    return [];
+  }
+
   function compare(variant, refresh) {
     const current = ++generation;
     pillCaption.textContent = cartMode ? "Lowest subtotal so far" : "Lowest so far";
     queue = [];
     rates = undefined;
     ratesFailed = false;
-    results = ZooRoamShops.shops.filter((shop) => !disabled.has(shop.domain)).map((shop) => ({ shop }));
-    if (!results.length) {
-      status.textContent = "No shops enabled.";
-      showPillMessage("No shops enabled");
-      rows.replaceChildren();
-      foot.textContent = "Choose countries in Settings.";
-      return;
-    }
+    results = comparisonShops().map((shop) => ({ shop }));
+    if (!results.length) return;
     render();
     sendMessage({ type: "getRates", refresh }).then((response) => {
       if (current !== generation) return;
@@ -458,15 +473,11 @@
     }
     if (!host.isConnected) document.body.append(host);
     if (!disabled) return;
-    if (!ZooRoamShops.shops.some((shop) => !disabled.has(shop.domain))) {
+    if (!comparisonShops().length) {
       generation++;
       cartReadId++;
       queue = [];
       snapshot = undefined;
-      status.textContent = "No shops enabled.";
-      showPillMessage("No shops enabled");
-      rows.replaceChildren();
-      foot.textContent = "Choose countries in Settings.";
       return;
     }
     if (!force && refreshReadId === cartReadId) return;
@@ -593,10 +604,11 @@
   function loadSettings(refresh = false) {
     if (contextInvalidated) return;
     const version = ++settingsVersion;
-    Promise.resolve().then(() => chrome.storage.local.get(["disabledDomains", "shippingCountry"])).then((values) => {
+    Promise.resolve().then(() => chrome.storage.local.get(["disabledDomains", "shippingCountry", "deliveryOnly"])).then((values) => {
       if (version !== settingsVersion) return;
       disabled = ZooRoamShops.disabledDomains(values.disabledDomains);
       shippingCountry = ZooRoamShipping.country(values.shippingCountry);
+      deliveryOnly = values.deliveryOnly === true;
       update({ force: true, refresh });
     }).catch((error) => {
       if (version === settingsVersion) settingsError(error);
@@ -605,7 +617,7 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (contextInvalidated) return;
-    if (area !== "local" || (!changes.disabledDomains && !changes.shippingCountry)) return;
+    if (area !== "local" || (!changes.disabledDomains && !changes.shippingCountry && !changes.deliveryOnly)) return;
     if (!disabled) {
       loadSettings();
       return;
@@ -614,6 +626,7 @@
     try {
       if (changes.disabledDomains) disabled = ZooRoamShops.disabledDomains(changes.disabledDomains.newValue);
       if (changes.shippingCountry) shippingCountry = ZooRoamShipping.country(changes.shippingCountry.newValue);
+      if (changes.deliveryOnly) deliveryOnly = changes.deliveryOnly.newValue === true;
       if (cartMode) {
         generation++;
         queue = [];

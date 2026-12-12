@@ -4,6 +4,7 @@
   const save = document.getElementById("save");
   const status = document.getElementById("status");
   const shippingCountry = document.getElementById("shipping-country");
+  const deliveryOnly = document.getElementById("delivery-only");
   const inputs = new Map();
   let disabled;
 
@@ -25,13 +26,15 @@
     inputs.set(shop.domain, input);
   }
 
-  chrome.storage.local.get(["disabledDomains", "shippingCountry"]).then((values) => {
+  chrome.storage.local.get(["disabledDomains", "shippingCountry", "deliveryOnly"]).then((values) => {
     disabled = ZooRoamShops.disabledDomains(values.disabledDomains);
     shippingCountry.value = ZooRoamShipping.country(values.shippingCountry);
+    deliveryOnly.checked = values.deliveryOnly === true;
     for (const [domain, input] of inputs) input.checked = !disabled.has(domain);
     countries.disabled = false;
     save.disabled = false;
     shippingCountry.disabled = false;
+    deliveryOnly.disabled = false;
     status.textContent = "";
   }).catch((error) => {
     console.error("ZooRoam country settings failed:", error);
@@ -44,9 +47,14 @@
       status.textContent = "Settings have not loaded.";
       return;
     }
+    if (deliveryOnly.checked && !shippingCountry.value) {
+      status.textContent = "Select a shipping country to limit comparisons to shops that deliver there.";
+      return;
+    }
     save.disabled = true;
     countries.disabled = true;
     shippingCountry.disabled = true;
+    deliveryOnly.disabled = true;
     const next = new Set(disabled);
     for (const [domain, input] of inputs) {
       if (input.checked) next.delete(domain);
@@ -54,7 +62,8 @@
     }
     try {
       await chrome.storage.local.set({
-        disabledDomains: Array.from(next), shippingCountry: ZooRoamShipping.country(shippingCountry.value)
+        disabledDomains: Array.from(next), shippingCountry: ZooRoamShipping.country(shippingCountry.value),
+        deliveryOnly: deliveryOnly.checked
       });
       disabled = next;
       status.textContent = "Settings saved.";
@@ -65,6 +74,7 @@
       save.disabled = false;
       countries.disabled = false;
       shippingCountry.disabled = false;
+      deliveryOnly.disabled = false;
     }
   });
 })();

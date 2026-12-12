@@ -483,7 +483,8 @@ function contentHarness(sendMessage, initialSettings = {}, options = {}) {
   return {
     elements, location, tick: () => tick(),
     changeDisabled: (domains) => onChanged({ disabledDomains: { newValue: domains } }, "local"),
-    changeCountry: (country) => onChanged({ shippingCountry: { newValue: country } }, "local")
+    changeCountry: (country) => onChanged({ shippingCountry: { newValue: country } }, "local"),
+    changeDeliveryOnly: (enabled) => onChanged({ deliveryOnly: { newValue: enabled } }, "local")
   };
 }
 
@@ -632,6 +633,51 @@ test("disabled countries are excluded, including both Swiss languages, and chang
   assert.ok(lookups.some((request) => request.target === "de"));
 });
 
+test("product lookups follow the opt-in delivery filter and update with the destination", async () => {
+  const sent = [];
+  const ui = contentHarness(async (request) => {
+    sent.push(request);
+    return request.type === "getRates" ?
+      { status: "ok", date: "2026-12-09", rates: { EUR: 1 } } : { status: "not_found" };
+  }, { shippingCountry: "be", disabledDomains: ["zooplus.de"] });
+  const targets = () => sent.filter((request) => request.type === "lookupVariant").map((request) => request.target).sort();
+
+  await new Promise(setImmediate);
+  assert.equal(targets().length, shops.shops.length - 1);
+
+  sent.length = 0;
+  ui.changeDeliveryOnly(true);
+  await new Promise(setImmediate);
+  assert.deepEqual(targets(), ["be", "com", "fr", "nl"]);
+
+  sent.length = 0;
+  ui.changeCountry("ch");
+  await new Promise(setImmediate);
+  assert.deepEqual(targets(), ["ch-de", "ch-fr", "com", "it"]);
+
+  sent.length = 0;
+  ui.changeDeliveryOnly(false);
+  await new Promise(setImmediate);
+  assert.equal(targets().length, shops.shops.length - 1);
+});
+
+test("delivery-only comparisons do not fall back to unverified shops", async () => {
+  for (const cart of [false, true]) {
+    const sent = [];
+    const ui = contentHarness(async (request) => { sent.push(request); }, {
+      deliveryOnly: true,
+      disabledDomains: shops.shops.filter((shop) => shop.key !== "at").map((shop) => shop.domain)
+    }, { cart, articles: [{ shopId: "207893.11", quantity: 1, type: "Standard" }] });
+    const pill = ui.elements.find((element) => element.className === "pill-message");
+    await new Promise(setImmediate);
+    assert.equal(pill.textContent, "Shipping country needed");
+    ui.changeCountry("nl");
+    await new Promise(setImmediate);
+    assert.equal(pill.textContent, "No delivery routes");
+    assert.deepEqual(sent, []);
+  }
+});
+
 test("settings changes discard pending work for disabled shops", async () => {
   const pending = [];
   const ui = contentHarness((request) => request.type === "getRates" ?
@@ -770,13 +816,13 @@ test("ignores an old basket resolution after quantities change", async () => {
   assert.ok(comparisons.every((request) => request.items[0].quantity === 3));
 });
 
-test("settings page saves selected countries and groups Swiss languages", async () => {
+test("settings page saves selected countries and delivery filtering and groups Swiss languages", async () => {
   const nodes = {};
   const makeElement = () => ({
     children: [], append(...children) { this.children.push(...children); },
     addEventListener(_name, fn) { this.submit = fn; }
   });
-  for (const id of ["settings", "countries", "save", "status", "shipping-country"]) nodes[id] = makeElement();
+  for (const id of ["settings", "countries", "save", "status", "shipping-country", "delivery-only"]) nodes[id] = makeElement();
   let stored;
   const context = {
     ZooRoamShops: shops, ZooRoamShipping: shipping, console,
@@ -797,10 +843,17 @@ test("settings page saves selected countries and groups Swiss languages", async 
   germany.children[0].checked = true;
   switzerland[0].children[0].checked = false;
   assert.equal(nodes["shipping-country"].value, "");
+  assert.equal(nodes["delivery-only"].checked, false);
+  nodes["delivery-only"].checked = true;
+  await nodes.settings.submit({ preventDefault() {} });
+  assert.equal(stored, undefined);
+  assert.match(nodes.status.textContent, /Select a shipping country/);
+
   nodes["shipping-country"].value = "nl";
   await nodes.settings.submit({ preventDefault() {} });
   assert.deepEqual(Array.from(stored.disabledDomains), ["zooplus.ch"]);
   assert.equal(stored.shippingCountry, "nl");
+  assert.equal(stored.deliveryOnly, true);
   assert.equal(nodes.status.textContent, "Settings saved.");
 });
 

@@ -8,7 +8,7 @@ A Chrome extension that automatically compares the active product variant across
 2. Select this directory.
 3. Open a product page. The collapsed pill shows the lowest price found so far; select **Expand** for the full comparison.
 
-Use **Settings** in the comparison panel (or the extension's options page) to select shops and your shipping country. All shops are enabled by default; disabled shops are not included in comparisons.
+Use **Settings** in the comparison panel (or the extension's options page) to select shops and your shipping country. All shops are enabled by default. Turn on **Only compare shops with verified delivery to my shipping country** to skip shops without a known route, including on product pages. Manually disabled shops stay excluded. Basket plans always require verified routes.
 
 On the cart page, select your shipping country to find the lowest estimated total across one or more shops, including standard home delivery. Each basket line's full quantity stays in one shop. The plan accounts for minimum orders, delivery tiers and free-shipping thresholds; shops missing an item can still supply other lines. Without a shipping country, item subtotals are compared per shop; shops missing items show a partial subtotal and are not ranked. ZooRoam links to products but does not transfer the basket. Only standard basket items are supported.
 
