@@ -33,7 +33,9 @@ files=(
   icons/icon128.png
   src/background/background.js
   src/content/content.js
+  src/lib/basket.js
   src/lib/parser.js
+  src/lib/shipping.js
   src/lib/shops.js
   src/options/options.css
   src/options/options.html

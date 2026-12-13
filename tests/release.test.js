@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const { randomInt } = require("node:crypto");
+const { posix: path } = require("node:path");
 
 function calver(tags, date = "2026.12.10") {
   const command = `
@@ -34,17 +35,37 @@ test("packages only extension files with the release version", () => {
     const output = execFileSync("scripts/package.sh", [version], { encoding: "utf8" }).trim();
     assert.equal(output, zip);
     const entries = execFileSync("unzip", ["-Z1", zip], { encoding: "utf8" }).trim().split("\n").sort();
+    const readEntry = (file) => execFileSync("unzip", ["-p", zip, file], { encoding: "utf8" });
+    const assertPackaged = (file, referrer) => {
+      assert.ok(entries.includes(file), `${referrer} references missing ZIP entry: ${file}`);
+    };
+    const assertRelativeEntry = (referrer, ref) => {
+      assertPackaged(path.normalize(path.join(path.dirname(referrer), ref)), referrer);
+    };
+
+    const manifest = JSON.parse(readEntry("manifest.json"));
+    assert.equal(manifest.version, version);
+    const worker = manifest.background.service_worker;
+    const optionsPage = manifest.options_ui.page;
+    for (const file of [worker, optionsPage, ...manifest.content_scripts.flatMap(({ js = [], css = [] }) => [...js, ...css])]) {
+      assertPackaged(file, "manifest.json");
+    }
+    for (const [, args] of readEntry(worker).matchAll(/\bimportScripts\(([^)]+)\)/g)) {
+      for (const [, , ref] of args.matchAll(/(["'])([^"']+)\1/g)) assertRelativeEntry(worker, ref);
+    }
+    for (const [, , ref] of readEntry(optionsPage).matchAll(/<(?:script|link)\b[^>]*\s(?:src|href)=(["'])([^"']+)\1/g)) {
+      assertRelativeEntry(optionsPage, ref);
+    }
+
     assert.deepEqual(entries, [
       "icons/icon128.png", "icons/icon16.png", "icons/icon32.png", "icons/icon48.png",
       "manifest.json", "src/background/background.js",
-      "src/content/content.js", "src/lib/parser.js", "src/lib/shops.js",
+      "src/content/content.js", "src/lib/basket.js", "src/lib/parser.js", "src/lib/shipping.js", "src/lib/shops.js",
       "src/options/options.css", "src/options/options.html", "src/options/options.js"
     ]);
-    const manifest = JSON.parse(execFileSync("unzip", ["-p", zip, "manifest.json"], { encoding: "utf8" }));
-    assert.equal(manifest.version, version);
-    for (const [size, path] of Object.entries(manifest.icons)) {
-      assert.ok(entries.includes(path), `Missing icon ${path}`);
-      const image = execFileSync("unzip", ["-p", zip, path]);
+    for (const [size, file] of Object.entries(manifest.icons)) {
+      assertPackaged(file, "manifest.json");
+      const image = execFileSync("unzip", ["-p", zip, file]);
       assert.equal(image.readUInt32BE(16), Number(size));
       assert.equal(image.readUInt32BE(20), Number(size));
     }
