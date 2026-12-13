@@ -1,5 +1,10 @@
 # Repository instructions
 
+## Stay inside the repository
+
+- Never attempt to read or write files outside this repository. Everything needed for repository work is here.
+- Create any temporary directory under the repository root and remove it when done.
+
 ## All changes go through pull requests
 
 - For every change, including documentation, configuration, and small fixes, work on a non-default branch. Never commit or push directly to `main`.
